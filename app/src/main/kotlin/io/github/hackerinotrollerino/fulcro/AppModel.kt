@@ -2,6 +2,8 @@ package io.github.hackerinotrollerino.fulcro
 
 import android.app.Application
 import android.net.Uri
+import android.os.Build
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.VibratorManager
 import android.util.Log
@@ -130,7 +132,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (r.records.size != count) update { it.copy(history = before + r.records) }
         if (new.phase != old.phase) {
             when (new.phase) {
-                Phase.FERMO -> buzz(4)
+                Phase.FERMO -> buzz(4, true)
                 Phase.PRONTO -> if (old.phase == Phase.RECUPERO) buzz(1)
                 Phase.RECUPERO -> buzz(2)
                 else -> Unit
@@ -217,9 +219,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         return WatchView(s.phase, r.item.exercise.name, detail, action, r.remaining(now), r.plan.policy.maxHeartRate)
     }
 
-    private fun buzz(times: Int) {
+    private fun buzz(times: Int, alarm: Boolean = false) {
         val pattern = LongArray(times * 2) { if (it % 2 == 0) 120 else 180 }
-        vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
+        val effect = VibrationEffect.createWaveform(pattern, -1)
+        // Marcata come allarme passa anche con "Non disturbare".
+        if (Build.VERSION.SDK_INT >= 33) vibrator.vibrate(effect, VibrationAttributes.createForUsage(if (alarm) VibrationAttributes.USAGE_ALARM else VibrationAttributes.USAGE_MEDIA))
+        else vibrator.vibrate(effect)
     }
 
     // ---- Dati

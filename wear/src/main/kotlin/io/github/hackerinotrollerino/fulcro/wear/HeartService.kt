@@ -1,4 +1,4 @@
-package io.github.hackerinotrollerino.fulcro
+package io.github.hackerinotrollerino.fulcro.wear
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.SystemClock
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.VibratorManager
 import android.util.Log
@@ -35,13 +36,11 @@ import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.MessageClient
 import com.google.android.gms.wearable.Wearable
 import io.github.hackerinotrollerino.fulcro.core.Command
-import io.github.hackerinotrollerino.fulcro.core.HeartGuard
 import io.github.hackerinotrollerino.fulcro.core.Phase
 import io.github.hackerinotrollerino.fulcro.core.WatchView
 import io.github.hackerinotrollerino.fulcro.core.Wire
+import io.github.hackerinotrollerino.fulcro.core.WristAlarm
 import io.github.hackerinotrollerino.fulcro.updates.Updater
-import io.github.hackerinotrollerino.fulcro.wear.BuildConfig
-import io.github.hackerinotrollerino.fulcro.wear.R
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,6 +58,8 @@ data class WatchState(
     val viewAt: Long = 0,
     /** Limite superato, visto direttamente dall'orologio. */
     val alarm: Boolean = false,
+    /** Premuto "Ho un sintomo": l'avviso compare qui anche se il telefono non risponde. */
+    val symptom: Boolean = false,
     val problem: String? = null,
 )
 
@@ -71,7 +72,7 @@ class HeartService : LifecycleService() {
     private val messages by lazy { Wearable.getMessageClient(this) }
     private val vibrator by lazy { getSystemService(VibratorManager::class.java).defaultVibrator }
     private var phone: String? = null
-    private var guard = HeartGuard(null)
+    private var wrist = WristAlarm(null)
     private var limit: Int? = null
     private var started = false
     private var buzzing: Job? = null
@@ -100,11 +101,7 @@ class HeartService : LifecycleService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         if (intent?.action == STOP) { finish(); return START_NOT_STICKY }
-        if (started) {
-            // Solo prova: battito finto da adb nella versione di debug.
-            if (BuildConfig.DEBUG) intent?.getIntExtra("bpm", 0)?.takeIf { it > 0 }?.let(::beat)
-            return START_NOT_STICKY
-        }
+        if (started) return START_NOT_STICKY
         started = true
         ServiceCompat.startForeground(this, 1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH)
         current.value = WatchState(running = true)
@@ -158,31 +155,36 @@ class HeartService : LifecycleService() {
 
     private fun beat(bpm: Int) {
         val now = SystemClock.elapsedRealtime()
-        val over = guard.sample(now, bpm)
-        val calm = limit?.let { bpm <= it } ?: true
-        val was = current.value.alarm
-        current.update { it.copy(bpm = bpm, bpmAt = now, alarm = over || (it.alarm && !calm), problem = null) }
-        if (current.value.alarm && !was) alarm()
+        val was = wrist.active
+        val active = wrist.sample(now, bpm)
+        current.update { it.copy(bpm = bpm, bpmAt = now, alarm = active, problem = null) }
+        if (active && !was) alarm()
         send(Wire.BATTITO, Wire.encode(bpm))
     }
 
     private fun alarm() {
         buzzing?.cancel()
         buzzing = lifecycleScope.launch {
-            repeat(5) {
-                if (!current.value.alarm) return@launch
-                vibrator.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 400, 150, 400), -1))
-                delay(2_500)
+            // Insiste finche' il battito resta sopra il limite: prima fitto, poi ogni 8 secondi.
+            var times = 0
+            while (times < 5 || (current.value.alarm && (current.value.bpm ?: 0) > (limit ?: Int.MAX_VALUE))) {
+                buzz(longArrayOf(0, 400, 150, 400), VibrationAttributes.USAGE_ALARM)
+                delay(if (++times < 5) 2_500 else 8_000)
             }
         }
     }
 
+    /** Marcata come allarme passa anche con "Non disturbare". */
+    private fun buzz(pattern: LongArray, usage: Int) =
+        vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1), VibrationAttributes.createForUsage(usage))
+
     private fun show(view: WatchView) {
-        if (view.limit != limit) { limit = view.limit; guard = HeartGuard(limit) }
+        if (view.limit != limit) { limit = view.limit; wrist = WristAlarm(limit) }
         val old = current.value.view
-        current.update { it.copy(view = view, viewAt = SystemClock.elapsedRealtime()) }
+        if (old?.phase == Phase.FERMO && view.phase != Phase.FERMO) { wrist.release(); buzzing?.cancel() }
+        current.update { it.copy(view = view, viewAt = SystemClock.elapsedRealtime(), alarm = wrist.active) }
         if (old != null && old.phase != view.phase) when (view.phase) {
-            Phase.PRONTO, Phase.RECUPERO -> vibrator.vibrate(VibrationEffect.createOneShot(200, VibrationEffect.DEFAULT_AMPLITUDE))
+            Phase.PRONTO, Phase.RECUPERO -> buzz(longArrayOf(0, 200), VibrationAttributes.USAGE_MEDIA)
             else -> Unit
         }
         if (view.phase == Phase.FINE) lifecycleScope.launch { delay(8_000); finish() }
@@ -193,7 +195,10 @@ class HeartService : LifecycleService() {
         messages.sendMessage(node, path, data).addOnFailureListener { Log.i(TAG, "Messaggio perso: ${it.message}") }
     }
 
-    fun command(c: Command) = send(Wire.COMANDO, Wire.encode(c))
+    fun command(c: Command) {
+        if (c == Command.SINTOMO) current.update { it.copy(symptom = true) }
+        send(Wire.COMANDO, Wire.encode(c))
+    }
 
     private fun finish() {
         buzzing?.cancel()
@@ -238,5 +243,12 @@ class HeartService : LifecycleService() {
         fun start(context: Context) = ContextCompat.startForegroundService(context, Intent(context, HeartService::class.java))
         fun stop(context: Context) { if (state.value.running) context.startService(Intent(context, HeartService::class.java).setAction(STOP)) }
         fun send(c: Command) { instance?.command(c) }
+        fun closeSymptom() = current.update { it.copy(symptom = false) }
+
+        /** Solo nella versione di prova: battito e messaggi del telefono finti, da adb. */
+        fun simulate(bpm: Int, view: String?) {
+            if (bpm > 0) instance?.beat(bpm)
+            view?.let { Wire.decode(it.encodeToByteArray()) }?.let { instance?.show(it) }
+        }
     }
 }

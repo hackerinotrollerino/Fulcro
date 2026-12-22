@@ -26,5 +26,5 @@ enum class Command { AVANTI, SINTOMO }
 /** Quello che l'orologio mostra. [limit] serve per l'allarme al polso anche se il telefono si scollega. */
 @Serializable
 data class WatchView(
-    val phase: Phase, val title: String, val detail: String, val action: String?, val remainingMs: Long? = null, val limit: Int? = null,
+    val phase: Phase, val title: String, val detail: String, val action: String? = null, val remainingMs: Long? = null, val limit: Int? = null,
 )

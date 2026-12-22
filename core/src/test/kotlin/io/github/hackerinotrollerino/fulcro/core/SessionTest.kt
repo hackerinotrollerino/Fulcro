@@ -120,6 +120,17 @@ class SessionTest {
         assertTrue((d.copy(history = done).plan(today) as Plan.Session).items.any { it.sets == 3 })
     }
 
+    @Test fun `allarme al polso resta finche il cuore non scende`() {
+        val a = WristAlarm(130)
+        assertFalse(a.sample(0, 140)); assertFalse(a.sample(2_000, 141)); assertTrue(a.sample(3_000, 141))
+        assertTrue("sotto il limite, ma e' passato troppo poco", a.sample(10_000, 100))
+        assertTrue("un minuto passato, ma il battito e' ancora alto", a.sample(70_000, 120))
+        assertFalse(a.sample(71_000, 115))
+        repeat(4) { a.sample(80_000L + it * 1_000, 150) }
+        assertTrue(a.active); a.release(); assertFalse(a.active)
+        val free = WristAlarm(null); repeat(9) { assertFalse(free.sample(it * 1_000L, 190)) }
+    }
+
     @Test fun `messaggi con orologio`() {
         val v = WatchView(Phase.SERIE, "Squat", "Serie 1 di 2", "Fatto", 1_000, 130)
         assertEquals(v, Wire.decode(Wire.encode(v))); assertNull(Wire.decode("boh".encodeToByteArray()))

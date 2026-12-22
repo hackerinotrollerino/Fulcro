@@ -23,8 +23,8 @@ android {
         applicationId = "io.github.hackerinotrollerino.fulcro"
         minSdk = 31
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = providers.gradleProperty("fulcro.codice").get().toInt()
+        versionName = providers.gradleProperty("fulcro.versione").get()
         // Pixel (arm64) ed emulatore (x86_64): le altre architetture solo appesantirebbero l'APK.
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }

@@ -24,8 +24,8 @@ android {
         applicationId = "io.github.hackerinotrollerino.fulcro"
         minSdk = 33
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = providers.gradleProperty("fulcro.codice").get().toInt()
+        versionName = providers.gradleProperty("fulcro.versione").get()
     }
 
     signingConfigs {
@@ -77,6 +77,8 @@ dependencies {
     implementation("androidx.concurrent:concurrent-futures-ktx:1.3.0")
     implementation("androidx.core:core-ktx:1.19.1")
     implementation("androidx.activity:activity-compose:1.13.0")
+    // play-services porta una versione vecchia, incompatibile con la richiesta dei permessi.
+    implementation("androidx.fragment:fragment:1.9.2")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
     implementation("androidx.lifecycle:lifecycle-service:2.11.0")
     implementation("com.google.android.gms:play-services-wearable:20.0.1")

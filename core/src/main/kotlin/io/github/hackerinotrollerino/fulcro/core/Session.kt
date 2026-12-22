@@ -22,6 +22,24 @@ class HeartGuard(private val limit: Int?) {
     companion object { const val CONFERMA_MS = 3_000L }
 }
 
+/** Allarme al polso: vale anche senza telefono e si spegne con la stessa regola della sessione. */
+class WristAlarm(private val limit: Int?) {
+    private val guard = HeartGuard(limit)
+    private var since: Long? = null
+    val active get() = since != null
+
+    fun sample(now: Long, bpm: Int): Boolean {
+        val over = guard.sample(now, bpm)
+        val start = since
+        if (start == null) { if (over) since = now }
+        else if (limit == null || (now - start >= SessionRunner.PAUSA_MINIMA_MS && bpm <= limit - SessionRunner.DISCESA)) since = null
+        return active
+    }
+
+    /** Il telefono ha fatto ripartire la sessione. */
+    fun release() { since = null }
+}
+
 enum class Phase { PRONTO, SERIE, RECUPERO, FERMO, FINE }
 
 data class SessionState(

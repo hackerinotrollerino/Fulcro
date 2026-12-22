@@ -1,4 +1,4 @@
-package io.github.hackerinotrollerino.fulcro
+package io.github.hackerinotrollerino.fulcro.wear
 
 import android.Manifest
 import android.content.Intent
@@ -11,10 +11,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,7 +36,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -51,7 +52,6 @@ import io.github.hackerinotrollerino.fulcro.core.Command
 import io.github.hackerinotrollerino.fulcro.core.Phase
 import io.github.hackerinotrollerino.fulcro.updates.UpdateState
 import io.github.hackerinotrollerino.fulcro.updates.Updater
-import io.github.hackerinotrollerino.fulcro.wear.BuildConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -83,6 +83,7 @@ class WatchActivity : ComponentActivity() {
     /** Aperta dal telefono: la lettura parte subito, se i permessi ci sono gia'. */
     private fun open(intent: Intent) {
         if (intent.action == Intent.ACTION_VIEW) request()
+        if (BuildConfig.DEBUG) HeartService.simulate(intent.getIntExtra("bpm", 0), intent.getStringExtra("vista"))
     }
 
     private fun request() = if (needed.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) begin() else ask.launch(needed)
@@ -114,24 +115,34 @@ private fun Watch(denied: Boolean, onStart: () -> Unit) {
     LaunchedEffect(Unit) { while (true) { now = SystemClock.elapsedRealtime(); delay(250) } }
     val bpm = s.bpm?.takeIf { now - s.bpmAt < 15_000 }
     val view = s.view
-    val stop = s.alarm || view?.phase == Phase.FERMO
-    Box(Modifier.fillMaxSize().background(if (stop) MaterialTheme.colorScheme.error else Color.Black), Alignment.Center) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 20.dp), Arrangement.SpaceBetween, Alignment.CenterHorizontally) {
-            Text(if (stop) "Fermati e siediti" else view?.title ?: "Fulcro", textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 6.dp, start = 18.dp, end = 18.dp), style = MaterialTheme.typography.titleSmall)
+    val stop = s.alarm || s.symptom || view?.phase == Phase.FERMO
+    val alone = view != null && now - s.viewAt > 15_000
+    val left = view?.remainingMs?.let { (it - (now - s.viewAt)).coerceAtLeast(0) }
+    val detail = when {
+        s.symptom -> "Dolore al petto o svenimento: chiama il 112"
+        s.problem != null -> s.problem.orEmpty()
+        s.alarm && view?.phase != Phase.FERMO -> "Respira lento, senza trattenere il fiato"
+        alone -> "Telefono scollegato"
+        view == null -> "Avvia la sessione dal telefono"
+        left != null -> "${view.detail}  %d:%02d".format((left + 999) / 60_000, (left + 999) / 1000 % 60)
+        else -> view.detail
+    }
+    // Con l'allarme acceso l'unico tasto possibile e' quello per ripartire, deciso dal telefono.
+    val action = if (s.symptom) "Chiudi" else view?.action?.takeIf { !alone && (!stop || view.phase == Phase.FERMO) }
+    Box(Modifier.fillMaxSize().background(if (stop) MaterialTheme.colorScheme.error else Color.Black)) {
+        Column(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = 26.dp, bottom = 8.dp), Arrangement.SpaceBetween, Alignment.CenterHorizontally) {
+            Text(if (stop) "Fermati e siediti" else view?.title ?: "Fulcro", Modifier.padding(horizontal = 14.dp).basicMarquee(), maxLines = 1, style = MaterialTheme.typography.titleSmall)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Filled.Favorite, null, Modifier.size(22.dp), tint = if (stop) Color.White else MaterialTheme.colorScheme.primary)
-                Text(bpm?.toString() ?: "--", fontSize = 50.sp, fontWeight = FontWeight.SemiBold)
+                Icon(Icons.Filled.Favorite, null, Modifier.size(20.dp), tint = if (stop) Color.White else MaterialTheme.colorScheme.primary)
+                Text(bpm?.toString() ?: "--", fontSize = 44.sp, lineHeight = 46.sp, fontWeight = FontWeight.SemiBold)
             }
-            val left = view?.remainingMs?.let { (it - (now - s.viewAt)).coerceAtLeast(0) }
-            Text(s.problem ?: listOfNotNull(view?.detail ?: "Avvia la sessione dal telefono", left?.let { "%d:%02d".format((it + 999) / 60_000, (it + 999) / 1000 % 60) }).joinToString("  "),
-                textAlign = TextAlign.Center, maxLines = 2, style = MaterialTheme.typography.bodyMedium)
-            val action = view?.action
-            if (action != null) Button({ HeartService.send(Command.AVANTI) }, Modifier.fillMaxWidth().height(46.dp),
-                colors = if (stop) ButtonDefaults.filledTonalButtonColors() else ButtonDefaults.buttonColors()) {
+            Text(detail, textAlign = TextAlign.Center, maxLines = 2, style = MaterialTheme.typography.bodyMedium)
+            if (action != null) Button({ if (s.symptom) HeartService.closeSymptom() else HeartService.send(Command.AVANTI) }, Modifier.fillMaxWidth().height(44.dp),
+                colors = if (stop) ButtonDefaults.buttonColors(Color.White, Color(0xFF8E1B12)) else ButtonDefaults.buttonColors()) {
                 Text(action, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
             }
-            if (view != null && view.phase != Phase.FINE) CompactButton({ HeartService.send(Command.SINTOMO) }, colors = ButtonDefaults.childButtonColors()) { Text("Ho un sintomo") }
+            if (view != null && view.phase != Phase.FINE && !s.symptom) CompactButton({ HeartService.send(Command.SINTOMO) }, colors = ButtonDefaults.childButtonColors(contentColor = Color.White)) { Text("Ho un sintomo") }
+            else Spacer(Modifier.height(20.dp))
         }
     }
 }

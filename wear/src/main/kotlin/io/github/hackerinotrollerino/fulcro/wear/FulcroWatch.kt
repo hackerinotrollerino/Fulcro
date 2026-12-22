@@ -1,4 +1,4 @@
-package io.github.hackerinotrollerino.fulcro
+package io.github.hackerinotrollerino.fulcro.wear
 
 import android.app.Application
 import io.github.hackerinotrollerino.fulcro.updates.Updater
