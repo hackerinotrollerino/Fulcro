@@ -1,25 +1,24 @@
-"""Applica i movimenti al manichino, li controlla e ne disegna le anteprime.
+"""Applica i movimenti alla persona, li controlla e ne disegna le anteprime.
 
-Uso: blender --background manichino.blend --python animate.py -- cartella [--clip a,b] [--save file.blend] [--no-render]
+Uso: FULCRO_TEX=cartella_texture FULCRO_SEDIA=sedia.gltf blender --background persona.blend --python animate.py -- cartella [--clip a,b] [--save file.blend] [--no-render]
 """
 import math
 import os
 import sys
 
-import bmesh
 import bpy
+from mathutils.bvhtree import BVHTree
 from mathutils import Matrix, Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from clips import CLIPS  # noqa: E402
+import props  # noqa: E402
+from props import PROPS  # noqa: E402
 from solver import Rig, mix  # noqa: E402
 
 FPS = 15
-PROPS = ("sedia", "tavolo", "muro", "tappetino", "cuscino", "elastico_a", "elastico_b")
-COLORS = {"LEGNO": (0.55, 0.38, 0.24), "PARETE": (0.80, 0.80, 0.78), "TAPPETO": (0.24, 0.42, 0.40), "STOFFA": (0.85, 0.80, 0.70), "GOMMA": (0.90, 0.45, 0.15)}
 
-
-def add_support(body, rig):
+def add_support(body, rig, tex, chair):
     """Un osso per la pancia che respira e uno per ogni oggetto: cosi' ogni clip descrive tutta la scena."""
     bpy.context.view_layer.objects.active = rig
     bpy.ops.object.mode_set(mode="EDIT")
@@ -40,60 +39,10 @@ def add_support(body, rig):
                 g.weight *= 1 - w
             vg.add([v.index], w, "REPLACE")
 
-    bm = bmesh.new()
-    layer = bm.verts.layers.deform.verify()
-    mats = {}
-    me = bpy.data.meshes.new("Oggetti")
-    for name, color in COLORS.items():
-        mat = bpy.data.materials.new(name)
-        mat.use_nodes = True
-        n = next(n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
-        n.inputs["Base Color"].default_value = (*color, 1)
-        n.inputs["Roughness"].default_value = 0.85
-        mat.diffuse_color = (*color, 1)
-        mat.use_backface_culling = True
-        mats[name] = len(me.materials)
-        me.materials.append(mat)
-
-    def tag(verts, prop, mat):
-        for v in verts:
-            v[layer][PROPS.index(prop)] = 1.0
-        for f in {f for v in verts for f in v.link_faces}:
-            f.material_index = mats[mat]
-
-    def box(prop, mat, c, s):
-        tag(bmesh.ops.create_cube(bm, size=1, matrix=Matrix.Translation(c) @ Matrix.Diagonal((*s, 1)))["verts"], prop, mat)
-
-    # Seduta alta 45 cm, schienale fin sotto le scapole.
-    box("sedia", "LEGNO", (0, -0.03, 0.43), (0.42, 0.42, 0.04))
-    box("sedia", "LEGNO", (0, 0.155, 0.76), (0.42, 0.03, 0.17))
-    for x in (-0.19, 0.19):
-        box("sedia", "LEGNO", (x, -0.22, 0.205), (0.035, 0.035, 0.41))
-        box("sedia", "LEGNO", (x, 0.155, 0.42), (0.035, 0.035, 0.84))
-    box("tavolo", "LEGNO", (0, 0, 0.72), (1.2, 0.70, 0.04))
-    for x in (-0.55, 0.55):
-        for y in (-0.30, 0.30):
-            box("tavolo", "LEGNO", (x, y, 0.35), (0.06, 0.06, 0.70))
-    box("tappetino", "TAPPETO", (0, 0, -0.004), (0.70, 1.90, 0.008))
-    box("cuscino", "STOFFA", (0, 0, 0.08), (0.42, 0.28, 0.16))
-    vs = [bm.verts.new(p) for p in ((-0.9, 0, 0), (0.9, 0, 0), (0.9, 0, 2.1), (-0.9, 0, 2.1))]
-    bm.faces.new(vs)
-    tag(vs, "muro", "PARETE")
-    for n in ("elastico_a", "elastico_b"):
-        r = bmesh.ops.create_cone(bm, cap_ends=True, segments=10, radius1=1, radius2=1, depth=1, matrix=Matrix.Translation((0, 0, 0.5)))
-        tag(r["verts"], n, "GOMMA")
-    bm.to_mesh(me)
-    bm.free()
-    obj = bpy.data.objects.new("Oggetti", me)
-    bpy.context.scene.collection.objects.link(obj)
-    for n in PROPS:
-        obj.vertex_groups.new(name=n)
-    obj.parent = rig
-    obj.modifiers.new("Armatura", "ARMATURE").object = rig
-    return obj
+    return props.build(rig, tex, chair)
 
 
-def segment(a, b, r=0.007):
+def segment(a, b, r=0.006):
     d = b - a
     return Matrix.Translation(a) @ d.to_track_quat("Z", "Y").to_matrix().to_4x4() @ Matrix.Diagonal((r, r, max(d.length, 0.001), 1))
 
@@ -103,8 +52,14 @@ HIDDEN = Matrix.Translation((0, 0, -0.5)) @ Matrix.Diagonal((0.0001, 0.0001, 0.0
 
 def props_at(c, solver, X):
     out = {n: HIDDEN for n in PROPS}
+    out["stanza"] = Matrix.Identity(4)
     for name, pos, yaw in c["props"]:
-        out[name] = Matrix.Translation(pos) @ Matrix.Rotation(math.radians(yaw), 4, "Z")
+        M = Matrix.Translation(pos) @ Matrix.Rotation(math.radians(yaw), 4, "Z")
+        if name == "muro":
+            # Il muro dell'esercizio e' una parete vera: si sposta tutta la stanza.
+            out["stanza"] = M @ Matrix.Translation((0, -props.HALF, 0))
+        else:
+            out[name] = M
     if c["band"] == "mani":
         out["elastico_a"] = segment(solver.palm["r"], solver.palm["l"])
     elif c["band"] == "piedi":
@@ -159,11 +114,29 @@ def bake(solver, name, c):
     return act, count, worst, track
 
 
+def poking(me, skin, cloth):
+    """Quanti punti di pelle coperta spuntano fuori dalla stoffa nella posa corrente."""
+    tree = BVHTree.FromPolygons([v.co for v in me.vertices], cloth)
+    n, far = 0, 0.0
+    for i in skin:
+        p = me.vertices[i].co
+        q, normal, _, d = tree.find_nearest(p)
+        out = (p - q).dot(normal)
+        if out > 0.004 and d < 0.05:
+            n, far = n + 1, max(far, out)
+    return n, far
+
+
 def measure(body, rig, count, track):
     """Punto piu' basso della mesh deformata e scarto massimo fra articolazioni reali e calcolate."""
     scene, deps = bpy.context.scene, bpy.context.evaluated_depsgraph_get()
     low, at, gap, where = 9.0, 0, 0.0, ""
     groups = {g.index: g.name for g in body.vertex_groups}
+    skin = [i for i, a in enumerate(body.data.attributes["coperta"].data) if a.value]
+    fabric = {i for i, m in enumerate(body.data.materials) if m.name in ("MAGLIA", "PANTALONI")}
+    fold = body.data.attributes["risvolto"].data
+    cloth = [tuple(q.vertices) for q in body.data.polygons if q.material_index in fabric and not fold[q.index].value]
+    holes = (0, 0.0, 0)
     for f in sorted({round(count * i / 8) for i in range(9)}):
         scene.frame_set(f)
         deps.update()
@@ -174,8 +147,9 @@ def measure(body, rig, count, track):
         if v.co.z < low:
             low, at = v.co.z, f
             where = groups[max(v.groups, key=lambda g: g.weight).group]
+        holes = max(holes, (*poking(me, skin, cloth), f))
         ev.to_mesh_clear()
-    return low, at, gap, where
+    return low, at, gap, where, holes
 
 
 def render(body, objs, name, c, count, folder, index):
@@ -188,10 +162,9 @@ def render(body, objs, name, c, count, folder, index):
         cam.data.type = "ORTHO"
         scene.render.engine = "BLENDER_WORKBENCH"
         sh = scene.display.shading
-        sh.light, sh.color_type, sh.show_shadows, sh.show_backface_culling = "STUDIO", "MATERIAL", True, True
+        sh.light, sh.color_type, sh.show_shadows, sh.show_backface_culling = "STUDIO", "TEXTURE", True, True
         scene.render.resolution_x = scene.render.resolution_y = int(os.environ.get("LATO", 340))
         scene.render.image_settings.file_format = "PNG"
-        bpy.ops.mesh.primitive_plane_add(size=6, location=(0, 0, -0.009))
     deps = bpy.context.evaluated_depsgraph_get()
     lo, hi = Vector((9, 9, 0)), Vector((-9, -9, 0))
     times = [round(count * i / 10) for i in (0, 2, 4, 6, 8)] if len(c["keys"]) > 4 else [round(count * i / 8) for i in (0, 1, 2, 4, 6)]
@@ -219,15 +192,17 @@ if __name__ == "__main__":
     opt = lambda k: args[args.index(k) + 1] if k in args else None  # noqa: E731
     names = opt("--clip").split(",") if opt("--clip") else list(CLIPS)
     body, rig = bpy.data.objects["Corpo"], bpy.data.objects["Scheletro"]
-    objs = add_support(body, rig)
+    objs = add_support(body, rig, os.environ["FULCRO_TEX"], os.environ["FULCRO_SEDIA"])
     bpy.context.scene.render.fps = FPS
     solver = Rig(rig)
     bad = 0
     for name in names:
         c = CLIPS[name]
         act, count, w, track = bake(solver, name, c)
-        low, at, gap, where = measure(body, rig, count, track)
+        low, at, gap, where, holes = measure(body, rig, count, track)
         issues = []
+        if holes[0] > 12:
+            issues.append(f"pelle fuori dai vestiti: {holes[0]} punti, fino a {holes[1] * 100:.1f} cm (fotogramma {holes[2]})")
         if gap > 0.003:
             issues.append(f"posa diversa dal calcolo di {gap * 100:.1f} cm")
         if w["miss"] > 0.01:

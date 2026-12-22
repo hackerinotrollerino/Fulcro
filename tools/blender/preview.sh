@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Controlla e disegna le clip in tre processi. Uso: preview.sh manichino.blend cartella [clip,clip,...]
+# Controlla e disegna le clip in tre processi. Uso: preview.sh persona.blend cartella [clip,clip,...]
 set -u
 here="$(cygpath -m "$(cd "$(dirname "$0")" && pwd)")"; blend="$1"; out="$2"; mkdir -p "$out"
 if [ $# -gt 2 ]; then IFS=, read -ra all <<< "$3"; else mapfile -t all < <(cd "$here" && python -c "from clips import CLIPS; print('\n'.join(CLIPS))" | tr -d '\r'); fi

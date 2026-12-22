@@ -1,0 +1,6 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Una leva in equilibrio sul suo fulcro. -->
+    <path android:fillColor="#F6F3EC" android:pathData="M54,56 L68,78 L40,78 Z" />
+    <path android:strokeColor="#E0702A" android:strokeWidth="6" android:strokeLineCap="round" android:pathData="M31,56 L77,46" />
+    <path android:fillColor="#F6F3EC" android:pathData="M54,30 m-7,0 a7,7 0 1,0 14,0 a7,7 0 1,0 -14,0" />
+</vector>

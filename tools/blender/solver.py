@@ -1,6 +1,6 @@
 """Cinematica di Fulcro: da punti di appoggio nello spazio agli angoli delle articolazioni.
 
-Assi: il manichino guarda verso -Y, Z in alto, la sua sinistra e' +X. Angoli in gradi.
+Assi: la persona guarda verso -Y, Z in alto, la sua sinistra e' +X. Angoli in gradi.
 Una posa e' un dizionario:
   P bacino, PR (inclinazione avanti, lato, rotazione), L zona lombare, T dorso, N collo, D testa,
   C scapole (su, avanti), B pancia che si gonfia; per lato (l/r):

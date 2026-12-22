@@ -1,0 +1,7 @@
+<resources>
+    <color name="fondo">#F6F3EC</color>
+    <color name="petrolio">#1F5560</color>
+    <style name="Theme.Fulcro" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/fondo</item>
+    </style>
+</resources>
