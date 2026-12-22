@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+
 package io.github.hackerinotrollerino.fulcro.ui
 
 import androidx.compose.foundation.background
@@ -11,11 +13,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,38 +47,36 @@ fun TrendsScreen(d: AppData, today: LocalDate, padding: PaddingValues, onOpen: (
     val needs = remember(d) { d.needs(today) }
     val stats = remember(d) { Analysis.exerciseStats(d.history, rest) }
     val load = remember(d) { Analysis.muscleLoad(d.history, today) }
-    LazyColumn(Modifier.fillMaxSize(), rememberLazyListState(), PaddingValues(Margine, padding.calculateTopPadding() + 16.dp, Margine, padding.calculateBottomPadding() + 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item("titolo") { ScreenTitle("Andamenti") }
-        item("corpo") { Body(load) }
+    Page("Andamenti", padding) {
         item("mese") {
             val month = d.sessions.filter { it.date > today.minusDays(28) }
-            Panel {
-                Heading("Ultime 4 settimane")
-                Row(Modifier.fillMaxWidth()) {
-                    Figure("${month.size}", if (month.size == 1) "sessione" else "sessioni", Modifier.weight(1f))
-                    Figure("${month.sumOf { it.minutes }}", "minuti", Modifier.weight(1f))
-                    Figure("${d.history.count { it.date > today.minusDays(28) }}", "serie", Modifier.weight(1f))
-                }
-                if (d.sessions.isNotEmpty()) {
-                    val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-                    Note("Minuti per settimana")
-                    WeekColumns((7L downTo 0L).map { w ->
-                        val start = monday.minusWeeks(w)
-                        start to d.sessions.filter { it.date >= start && it.date < start.plusWeeks(1) }.sumOf { it.minutes }
-                    })
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Ultime 4 settimane", Modifier.padding(start = 16.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Figure("${month.size}", if (month.size == 1) "sessione" else "sessioni", Tint.ONE, Modifier.weight(1f))
+                    Figure("${month.sumOf { it.minutes }}", "minuti", Tint.TWO, Modifier.weight(1f))
+                    Figure("${d.history.count { it.date > today.minusDays(28) }}", "serie", Tint.THREE, Modifier.weight(1f))
                 }
             }
         }
+        item("corpo") { Body(load) }
+        if (d.sessions.isNotEmpty()) item("settimane") {
+            val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+            Panel(title = "Minuti per settimana") {
+                WeekColumns((7L downTo 0L).map { w ->
+                    val start = monday.minusWeeks(w)
+                    start to d.sessions.filter { it.date >= start && it.date < start.plusWeeks(1) }.sumOf { it.minutes }
+                })
+            }
+        }
         item("bisogno") {
-            Panel {
-                Heading("Su cosa lavorare")
+            Panel(title = "Su cosa lavorare") {
                 Note("Più la barra è lunga, più l'area ha la precedenza nella prossima sessione. Conta il test, il lavoro delle ultime due settimane e la fatica.")
                 needs.forEach { ScoreBar(it.area.label, it.score.roundToInt(), it.reasons.joinToString(". ")) }
             }
         }
         item("fatica") {
-            Panel {
-                Heading("Dove fai più fatica")
+            Panel(title = "Dove fai più fatica") {
                 if (stats.isEmpty()) Note("Qui vedrai gli esercizi più duri per te, dopo la prima sessione in cui dici quanto è stata dura ogni serie.")
                 else {
                     Note("Da 0 a 100: sforzo che hai indicato, ripetizioni mancate, battito e recupero.")
@@ -98,22 +97,18 @@ fun TrendsScreen(d: AppData, today: LocalDate, padding: PaddingValues, onOpen: (
         for (s in series) {
             val recent = s.points.filter { it.first > today.minusDays(90) }
             if (recent.size >= 2) item(s.title) {
-                Panel {
-                    Heading(s.title)
+                Panel(title = s.title) {
                     s.note?.let { Note(it) }
                     LineChart(recent.map { (day, v) -> Point(day.toEpochDay().toFloat() - recent.first().first.toEpochDay(), v, day.format(shortDay)) }, s.format)
                 }
             }
         }
         if (d.sessions.isNotEmpty()) item("sessioni") {
-            Panel {
-                Heading("Ultime sessioni")
+            Group("Ultime sessioni") {
                 d.sessions.takeLast(10).reversed().forEach { s ->
-                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
-                        Text(s.date.format(shortDay), Modifier.width(64.dp), style = MaterialTheme.typography.titleSmall)
-                        Note(listOfNotNull(n(s.minutes.coerceAtLeast(1), "minuto", "minuti"), s.heart.takeIf { it.isNotEmpty() }?.let { h -> "battito medio ${h.map { it.bpm }.average().roundToInt()}" },
-                            if (s.holds > 0) n(s.holds, "fermata", "fermate") else null, if (s.completed) null else "interrotta").joinToString(", "), Modifier.weight(1f))
-                    }
+                    row(s.date.format(shortDay), listOfNotNull(s.heart.takeIf { it.isNotEmpty() }?.let { h -> "battito medio ${h.map { it.bpm }.average().roundToInt()}" },
+                        if (s.holds > 0) n(s.holds, "fermata", "fermate") else null, if (s.completed) null else "interrotta").joinToString(", ").replaceFirstChar(Char::uppercase).ifEmpty { null },
+                        Segni.Manubrio, if (s.completed) Tint.ONE else Tint.TWO, trailing = { Text(n(s.minutes.coerceAtLeast(1), "minuto", "minuti"), style = MaterialTheme.typography.labelLarge) })
                 }
             }
         }
@@ -122,11 +117,10 @@ fun TrendsScreen(d: AppData, today: LocalDate, padding: PaddingValues, onOpen: (
 
 /** Il corpo in 3D con i muscoli colorati secondo quanto hanno lavorato in settimana. */
 @Composable
-private fun Body(load: Map<Muscle, Double>) = Panel {
+private fun Body(load: Map<Muscle, Double>) = Panel(title = "Muscoli allenati in 7 giorni") {
     val stage = LocalStage.current.value
-    Heading("Muscoli allenati in 7 giorni")
     val look = remember(load) { Look("squat", Muscles.of(load), still = true) }
-    Box(Modifier.fillMaxWidth().height(380.dp).clip(RoundedCornerShape(18.dp))) {
+    Box(Modifier.fillMaxWidth().height(380.dp).clip(RoundedCornerShape(24.dp))) {
         StageView(look, "Corpo in 3D con i muscoli allenati. Trascina in orizzontale per girarlo.", Modifier.fillMaxSize())
         StageButton(Segni.Gira, "Davanti o dietro", Modifier.align(Alignment.BottomEnd).padding(12.dp), onClick = stage::flip)
     }
@@ -134,7 +128,7 @@ private fun Body(load: Map<Muscle, Double>) = Panel {
     else {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Note("Poco")
-            Box(Modifier.weight(1f).height(8.dp).clip(CircleShape).background(Brush.horizontalGradient(listOf(Color(0xFFF7DDAE), Color(0xFFF0A857), Color(0xFFE8540F)))))
+            Box(Modifier.weight(1f).height(12.dp).clip(CircleShape).background(Brush.horizontalGradient(listOf(Color(0xFFF7DDAE), Color(0xFFF0A857), Color(0xFFE8540F)))))
             Note("Molto")
         }
         val sorted = load.entries.sortedByDescending { it.value }

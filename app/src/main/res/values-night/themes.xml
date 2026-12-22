@@ -1,3 +1,5 @@
 <resources>
-    <color name="fondo">#12191B</color>
+    <style name="Theme.Fulcro" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/system_neutral1_900</item>
+    </style>
 </resources>

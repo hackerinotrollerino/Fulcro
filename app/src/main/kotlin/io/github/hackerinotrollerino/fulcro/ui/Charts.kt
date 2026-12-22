@@ -12,7 +12,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,7 +23,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -41,14 +44,12 @@ val shortDay: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM", Locale.IT
 
 /** Barra orizzontale da 0 a 100 con nome e valore scritti: un solo colore, la lunghezza dice tutto. */
 @Composable
-fun ScoreBar(label: String, value: Int, detail: String?, color: Color = MaterialTheme.colorScheme.primary, modifier: Modifier = Modifier, shown: String = "$value") = Column(modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
+fun ScoreBar(label: String, value: Int, detail: String?, color: Color = MaterialTheme.colorScheme.primary, modifier: Modifier = Modifier, shown: String = "$value") = Column(modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
         Text(shown, style = MaterialTheme.typography.titleSmall)
     }
-    Box(Modifier.fillMaxWidth().height(8.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(4.dp))) {
-        Box(Modifier.fillMaxWidth(value.coerceIn(2, 100) / 100f).fillMaxHeight().background(color, RoundedCornerShape(4.dp)))
-    }
+    LinearProgressIndicator({ value.coerceIn(2, 100) / 100f }, Modifier.fillMaxWidth().height(12.dp), color, trough, StrokeCap.Round, gapSize = 4.dp, drawStopIndicator = {})
     if (!detail.isNullOrEmpty()) Note(detail)
 }
 
@@ -68,25 +69,25 @@ fun LineChart(points: List<Point>, format: (Double) -> String, start: Int = poin
     fun y(v: Double) = (1 - (v - lo + pad) / (hi - lo + 2 * pad)).toFloat()
     fun near(at: Float) = points.indices.minBy { abs(x(points[it]) - at) }
     val now = points[picked.coerceIn(points.indices)]
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.Bottom) {
-        Text(format(now.y), Modifier.alignByBaseline(), style = MaterialTheme.typography.headlineMedium)
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+        Text(format(now.y), Modifier.alignByBaseline(), style = MaterialTheme.typography.headlineMediumEmphasized)
         Note(now.label, Modifier.alignByBaseline())
     }
     val line = MaterialTheme.colorScheme.primary
-    val grid = MaterialTheme.colorScheme.outlineVariant
-    val paper = MaterialTheme.colorScheme.surfaceContainerLow
-    Canvas(Modifier.fillMaxWidth().height(130.dp).padding(horizontal = 7.dp)
+    val paper = MaterialTheme.colorScheme.surfaceBright
+    Canvas(Modifier.fillMaxWidth().height(140.dp).padding(horizontal = 8.dp)
         .semantics { contentDescription = "Da ${format(lo)} a ${format(hi)}, ${points.size} misure" }
         .pointerInput(points) { detectTapGestures { picked = near(it.x / size.width) } }
         .pointerInput(points) { detectHorizontalDragGestures { change, _ -> change.consume(); picked = near(change.position.x / size.width) } }) {
-        for (f in listOf(0f, 0.5f, 1f)) drawLine(grid, Offset(0f, size.height * f), Offset(size.width, size.height * f), 1.dp.toPx())
         val path = Path()
         points.forEachIndexed { i, p -> val o = Offset(x(p) * size.width, y(p.y) * size.height); if (i == 0) path.moveTo(o.x, o.y) else path.lineTo(o.x, o.y) }
-        drawPath(path, line, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        val area = Path().apply { addPath(path); lineTo(size.width, size.height); lineTo(0f, size.height); close() }
+        drawPath(area, Brush.verticalGradient(listOf(line.copy(alpha = 0.28f), line.copy(alpha = 0.02f))))
+        drawPath(path, line, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
         val o = Offset(x(now) * size.width, y(now.y) * size.height)
-        drawLine(line.copy(alpha = 0.4f), Offset(o.x, 0f), Offset(o.x, size.height), 1.dp.toPx())
-        drawCircle(paper, 7.dp.toPx(), o)
-        drawCircle(line, 5.dp.toPx(), o)
+        drawLine(line.copy(alpha = 0.4f), Offset(o.x, 0f), Offset(o.x, size.height), 1.5.dp.toPx())
+        drawCircle(paper, 9.dp.toPx(), o)
+        drawCircle(line, 6.dp.toPx(), o)
     }
     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
         Note(points.first().label)
@@ -94,21 +95,20 @@ fun LineChart(points: List<Point>, format: (Double) -> String, start: Int = poin
     }
 }
 
-/** Colonne per settimana, con il valore sopra ciascuna; quella in corso è arancio. */
+/** Colonne a pillola per settimana, con il valore sopra ciascuna; quella in corso è piena. */
 @Composable
 fun WeekColumns(weeks: List<Pair<LocalDate, Int>>) {
     val top = weeks.maxOf { it.second }.coerceAtLeast(1)
-    Row(Modifier.fillMaxWidth().height(164.dp), Arrangement.spacedBy(8.dp), Alignment.Bottom) {
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.Bottom) {
         weeks.forEachIndexed { i, (monday, minutes) ->
             val current = i == weeks.lastIndex
             Column(Modifier.weight(1f).semantics(mergeDescendants = true) { }, Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
-                Text(if (minutes > 0) "$minutes" else "", style = MaterialTheme.typography.labelMedium)
-                Box(Modifier.fillMaxWidth(0.72f).height((100f * minutes / top).coerceAtLeast(3f).dp).background(when {
-                    minutes == 0 -> MaterialTheme.colorScheme.outlineVariant
-                    current -> MaterialTheme.colorScheme.tertiary
-                    else -> MaterialTheme.colorScheme.primary
-                }, RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp)))
-                Text(if (current) "ora" else "${monday.dayOfMonth}/${monday.monthValue}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Text("$minutes", style = MaterialTheme.typography.labelMedium)
+                Box(Modifier.fillMaxWidth(0.8f).height(116.dp).clip(CircleShape).background(trough), Alignment.BottomCenter) {
+                    if (minutes > 0) Box(Modifier.fillMaxWidth().fillMaxHeight((minutes.toFloat() / top).coerceAtLeast(0.24f)).clip(CircleShape)
+                        .background(if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer))
+                }
+                Text(if (current) "Ora" else "${monday.dayOfMonth}/${monday.monthValue}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
         }
     }

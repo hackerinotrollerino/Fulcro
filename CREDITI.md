@@ -9,6 +9,8 @@ Materiali di terzi usati nelle dimostrazioni 3D, tutti con licenza [CC0](https:/
 
 I vestiti sono modificati: pantaloni accorciati, tessuto e colori rifatti. La persona è generica e non raffigura nessuno.
 
-Carattere: [Archivo](https://github.com/Omnibus-Type/Archivo) di Omnibus-Type, ridotto ai segni che servono, licenza [SIL Open Font License 1.1](licenze/Archivo-OFL.txt).
+Carattere: [Google Sans Flex](https://github.com/googlefonts/googlesans-flex) di Google, ridotto ai segni che servono, licenza [SIL Open Font License 1.1](licenze/GoogleSansFlex-OFL.txt).
+
+Icone: [Material Symbols](https://github.com/google/material-design-icons) di Google, licenza [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0).
 
 Librerie: [Filament](https://github.com/google/filament) e AndroidX, licenza Apache 2.0.

@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+
 package io.github.hackerinotrollerino.fulcro.ui
 
 import android.os.SystemClock
@@ -21,6 +23,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.Surface
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,35 +68,39 @@ fun SelfTestScreen(onClose: () -> Unit, onDone: (Map<Area, Int>) -> Unit) {
     var seconds by remember(index) { mutableStateOf<Int?>(null) }
     val suggested = seconds?.let(step::suggested)
     DarkStatusIcons()
-    StagePane(0.4f, MaterialTheme.colorScheme.background, stage = {
-        StageView(Catalog.get(step.exerciseId), Modifier.fillMaxSize(), covered = covered(24.dp, 34.dp))
-        Column(Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp), Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp).semantics { contentDescription = "Prova ${index + 1} di ${SelfTest.steps.size}" }, Arrangement.spacedBy(3.dp)) {
-                for (i in SelfTest.steps.indices) Box(Modifier.weight(1f).height(8.dp).clip(CircleShape).background(if (i <= index) Color(0xFFE0561A) else Color(0x4010272D)))
+    val progress by animateFloatAsState((index + 1f) / SelfTest.steps.size, MaterialTheme.motionScheme.slowSpatialSpec(), label = "avanzamento")
+    StagePane(0.4f, MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.colorScheme.onSurface, stage = {
+        StageView(Catalog.get(step.exerciseId), Modifier.fillMaxSize(), covered = covered(56.dp, 40.dp))
+        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            StageButton(Segni.Indietro, if (index > 0) "Prova precedente" else "Esci dal test") { if (index > 0) index-- else onClose() }
+            Surface(Modifier.weight(1f).clearAndSetSemantics { contentDescription = "Prova ${index + 1} di ${SelfTest.steps.size}" }, CircleShape, MaterialTheme.colorScheme.surfaceBright.copy(alpha = 0.92f)) {
+                Row(Modifier.height(44.dp).padding(horizontal = 18.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+                    LinearWavyProgressIndicator({ progress }, Modifier.weight(1f))
+                    Text("${index + 1} di ${SelfTest.steps.size}", style = MaterialTheme.typography.labelLargeEmphasized)
+                }
             }
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                StageButton(Segni.Indietro, if (index > 0) "Prova precedente" else "Esci dal test") { if (index > 0) index-- else onClose() }
-                StageButton(Segni.Chiudi, "Chiudi il test", onClick = onClose)
-            }
+            StageButton(Segni.Chiudi, "Chiudi il test", onClick = onClose)
         }
     }) {
-        Column(Modifier.arrive(index), Arrangement.spacedBy(12.dp)) {
-            ScreenTitle(step.title)
-            Text(step.how, style = MaterialTheme.typography.bodyLarge)
+        Column(Modifier.arrive(index), Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.padding(horizontal = 8.dp), Arrangement.spacedBy(8.dp)) {
+                Text(step.title, style = MaterialTheme.typography.headlineLargeEmphasized)
+                Text(step.how, style = MaterialTheme.typography.bodyLarge)
+            }
             if (step.timed) key(index) { Stopwatch { seconds = it } }
-            step.answers.forEach { a -> Answer(a, a == suggested || (suggested == null && answers[step.area] == a.score)) { go(answers + (step.area to a.score)) } }
+            Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                step.answers.forEachIndexed { i, a ->
+                    val on = a == suggested || (suggested == null && answers[step.area] == a.score)
+                    SegmentedListItem(selected = on, onClick = { go(answers + (step.area to a.score)) }, shapes = ListItemDefaults.segmentedShapes(i, step.answers.size), trailingContent = { if (on) Icon(Segni.Fatto, null) },
+                        colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceBright, selectedContainerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                        Text(a.label, Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+            }
             TextButton({ go(answers - step.area) }, Modifier.align(Alignment.CenterHorizontally)) { Text("Salta questa prova") }
         }
     }
 }
-
-@Composable
-private fun Answer(a: TestAnswer, on: Boolean, onClick: () -> Unit) = Box(
-    Modifier.fillMaxWidth().heightIn(min = 58.dp).clip(RoundedCornerShape(16.dp))
-        .background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow)
-        .border(1.dp, if (on) Color.Transparent else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
-        .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 18.dp, vertical = 12.dp), Alignment.CenterStart,
-) { Text(a.label, style = MaterialTheme.typography.titleMedium, color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface) }
 
 /** Cronometro: quando si ferma dice i secondi, e la risposta giusta si accende da sola. */
 @Composable
@@ -93,9 +108,9 @@ private fun Stopwatch(onStop: (Int?) -> Unit) {
     var from by remember { mutableStateOf<Long?>(null) }
     var seconds by remember { mutableIntStateOf(0) }
     LaunchedEffect(from) { from?.let { while (true) { seconds = ((SystemClock.elapsedRealtime() - it) / 1000).toInt(); delay(100) } } }
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
-        Text("%d:%02d".format(seconds / 60, seconds % 60), Modifier.weight(1f), style = MaterialTheme.typography.displaySmall)
-        SoftButton(if (from != null) "Ferma" else if (seconds > 0) "Riparti da zero" else "Avvia il cronometro") {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+        Text("%d:%02d".format(seconds / 60, seconds % 60), Modifier.weight(1f), style = figures(56))
+        BigButton(if (from != null) "Ferma" else if (seconds > 0) "Riparti" else "Avvia", icon = if (from != null) Segni.Fatto else Segni.Cronometro) {
             if (from == null) { from = SystemClock.elapsedRealtime(); onStop(null) } else { from = null; onStop(seconds) }
         }
     }
@@ -104,11 +119,11 @@ private fun Stopwatch(onStop: (Int?) -> Unit) {
 @Composable
 private fun Result(answers: Map<Area, Int>, onDone: () -> Unit) {
     DarkStatusIcons(false)
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer).statusBarsPadding().navigationBarsPadding()) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(Margine).arrive(Unit), Arrangement.spacedBy(16.dp)) {
-            ScreenTitle("Il tuo punto di partenza")
-            Note(answers.minByOrNull { it.value }?.takeIf { it.value < 90 }?.let { "La precedenza va all'area più debole: ${it.key.label.lowercase()}. Le sessioni partono dalla variante giusta per ogni area e salgono quando diventa facile." }
-                ?: "Le sessioni partono dalla variante giusta per ogni area e salgono quando diventa facile.")
+            Text("Il tuo punto di partenza", Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.headlineLargeEmphasized)
+            Text(answers.minByOrNull { it.value }?.takeIf { it.value < 90 }?.let { "La precedenza va all'area più debole: ${it.key.label.lowercase()}. Le sessioni partono dalla variante giusta per ogni area e salgono quando diventa facile." }
+                ?: "Le sessioni partono dalla variante giusta per ogni area e salgono quando diventa facile.", Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.bodyLarge)
             Panel {
                 for (s in SelfTest.steps) {
                     val v = answers[s.area]
@@ -117,6 +132,6 @@ private fun Result(answers: Map<Area, Int>, onDone: () -> Unit) {
             }
             Spacer(Modifier.height(4.dp))
         }
-        MainButton("Vedi la sessione di oggi", Modifier.padding(Margine, 8.dp, Margine, 16.dp), onClick = onDone)
+        BigButton("Vedi la sessione di oggi", Modifier.fillMaxWidth().padding(Margine, 8.dp, Margine, 16.dp), onClick = onDone)
     }
 }

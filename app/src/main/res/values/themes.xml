@@ -1,7 +1,7 @@
 <resources>
-    <color name="fondo">#F6F3EC</color>
     <color name="petrolio">#1F5560</color>
+    <!-- Lo stesso colore di partenza della prima schermata: niente lampo all'apertura. -->
     <style name="Theme.Fulcro" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">@color/fondo</item>
+        <item name="android:windowBackground">@android:color/system_neutral1_50</item>
     </style>
 </resources>

@@ -1,26 +1,33 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+
 package io.github.hackerinotrollerino.fulcro.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MediumExtendedFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.animateFloatingActionButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,11 +36,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.health.connect.client.PermissionController
 import io.github.hackerinotrollerino.fulcro.AppModel
@@ -58,80 +62,76 @@ fun TodayScreen(model: AppModel, padding: PaddingValues, onOpen: (Exercise) -> U
     val d = model.data
     val today = model.today
     val plan = remember(d, today) { d.plan(today) }
-    val doneToday = d.sessions.filter { it.date == today && it.counts }
-    Box(Modifier.fillMaxSize().padding(bottom = padding.calculateBottomPadding())) {
-        LazyColumn(Modifier.fillMaxSize(), rememberLazyListState(), PaddingValues(Margine, padding.calculateTopPadding() + 16.dp, Margine, 120.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            item("giorno") {
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ScreenTitle("Oggi")
-                        Note(today.format(dayFormat).replaceFirstChar(Char::uppercase))
-                    }
-                    WeekStrip(today, remember(d.sessions) { d.sessions.filter { it.counts }.map { it.date }.toSet() })
-                }
-            }
+    val done = d.sessions.any { it.date == today && it.counts }
+    val list = rememberLazyListState()
+    // Il tasto grande sta nella copertina; quando esce dallo schermo ne resta uno flottante.
+    val coverGone by remember { derivedStateOf { list.firstVisibleItemIndex > 1 } }
+    Box(Modifier.fillMaxSize()) {
+        Page("Oggi", padding, today.format(dayFormat).replaceFirstChar(Char::uppercase), list, bottom = 112.dp) {
+            item("settimana") { Panel { WeekStrip(today, remember(d.sessions) { d.sessions.filter { it.counts }.map { it.date }.toSet() }) } }
             when (plan) {
                 is Plan.Blocked -> item("pausa") { Blocked(plan, model::clearSymptoms) }
                 is Plan.Session -> {
-                    item("copertina") { Cover(model, d, today, plan, doneToday.isNotEmpty()) }
-                    if (d.testDate == null) item("test") {
-                        Invite("Prima volta? Fai il test", "8 prove, circa 10 minuti: decide da che livello parti.", "Inizia il test", onTest)
-                    } else if (model.healthAvailable && model.healthGranted.isEmpty() && SALUTE !in d.hidden) item("salute") { ConnectHealth(model) }
-                    for ((block, list) in plan.items.groupBy { it.block }) {
-                        item(block.name) { Heading(block.label, Modifier.padding(top = 8.dp)) }
-                        items(list, { it.exercise.id }) { p -> PlannedRow(p, Modifier.animateItem()) { onOpen(p.exercise) } }
+                    item("copertina") { Cover(d, today, plan, done) { model.start(plan) } }
+                    if (d.testDate == null) item("test") { Invite("Prima volta? Fai il test", "8 prove, circa 10 minuti: decide da che livello parti.", "Inizia il test", onTest) }
+                    else if (model.healthAvailable && model.healthGranted.isEmpty() && SALUTE !in d.hidden) item("salute") { ConnectHealth(model) }
+                    item("adatta") {
+                        Group("Adatta la sessione") {
+                            block {
+                                Asked("Quanto tempo hai?", "${d.minutes} minuti")
+                                Choice(durations, d.minutes, { "$it minuti" }, { v -> model.update { it.copy(minutes = v) } }) { Text("$it", style = MaterialTheme.typography.titleMediumEmphasized) }
+                            }
+                            block {
+                                val feeling = d.feelings[today]
+                                Asked("Come ti senti?", feeling?.let { feelings[it - 1] })
+                                Choice((1..5).toList(), feeling, { feelings[it - 1] }, { v -> model.update { it.copy(feelings = it.feelings + (today to v)) } }) { Face(it) }
+                            }
+                        }
+                    }
+                    for ((block, items) in plan.items.groupBy { it.block }) item(block.name) {
+                        Group(block.label, Modifier.animateItem()) { items.forEach { p -> planned(p) { onOpen(p.exercise) } } }
                     }
                 }
             }
         }
-        if (plan is Plan.Session) {
-            val ground = MaterialTheme.colorScheme.background
-            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Brush.verticalGradient(listOf(ground.copy(alpha = 0f), ground, ground))).padding(Margine, 28.dp, Margine, 14.dp)) {
-                WorkButton(if (doneToday.isEmpty()) "Inizia" else "Allenati ancora") { model.start(plan) }
-            }
+        if (plan is Plan.Session) MediumExtendedFloatingActionButton(
+            { model.start(plan) }, Modifier.align(Alignment.BottomEnd).padding(end = Margine, bottom = padding.calculateBottomPadding() + Margine)
+                .animateFloatingActionButton(coverGone, Alignment.BottomEnd),
+            containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
+        ) {
+            Icon(Segni.Avvia, null, Modifier.size(28.dp))
+            Text("Inizia", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.titleLargeEmphasized)
         }
     }
 }
 
-/** La copertina della sessione: cosa si allena, quanto dura, e i due comandi che la cambiano. */
+/** Cosa si allena oggi e quanto dura. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Cover(model: AppModel, d: AppData, today: LocalDate, plan: Plan.Session, done: Boolean) = Panel(color = MaterialTheme.colorScheme.inverseSurface) {
-    val ink = MaterialTheme.colorScheme.inverseOnSurface
-    val soft = MaterialTheme.colorScheme.inversePrimary
+private fun Cover(d: AppData, today: LocalDate, plan: Plan.Session, done: Boolean, onStart: () -> Unit) = Panel(color = if (done) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.primaryContainer) {
+    val chip = MaterialTheme.colorScheme.surfaceBright.copy(alpha = 0.6f)
     if (done) {
         val minutes = d.sessions.filter { it.date == today }.sumOf { it.minutes }.coerceAtLeast(1)
-        Text("Fatto per oggi", style = MaterialTheme.typography.headlineMedium)
-        Text("${n(minutes, "minuto", "minuti")}, ${n(d.history.count { it.date == today }, "serie", "serie")}. Se ne hai ancora, qui sotto c'è un'altra sessione.", style = MaterialTheme.typography.bodyMedium, color = soft)
-    } else Text(plan.focus.take(3).map { it.short }.sentence(), style = MaterialTheme.typography.headlineMedium)
-    Column(Modifier.padding(top = 4.dp), Arrangement.spacedBy(8.dp)) {
-        Beam(plan.items, { 0f })
-        Text("${n(plan.items.size, "esercizio", "esercizi")}, circa ${(plan.seconds + 30) / 60} minuti", style = MaterialTheme.typography.labelLarge)
-        plan.policy.notes.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = soft) }
+        Text("Fatto per oggi", style = MaterialTheme.typography.headlineMediumEmphasized)
+        Text("${n(minutes, "minuto", "minuti")} e ${d.history.count { it.date == today }} serie. Se ne hai ancora, c'è un'altra sessione pronta.", style = MaterialTheme.typography.bodyLarge)
+    } else Text(plan.focus.take(3).map { it.short }.sentence(), style = MaterialTheme.typography.headlineLargeEmphasized)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Tag("${(plan.seconds + 30) / 60} minuti", Segni.Cronometro, chip)
+        Tag(n(plan.items.size, "esercizio", "esercizi"), Segni.Manubrio, chip)
     }
-    Asked("Quanto tempo hai?", "${d.minutes} minuti")
-    Scale(durations, d.minutes, { "$it minuti" }, { v -> model.update { it.copy(minutes = v) } }, chosen = ink, chosenInk = MaterialTheme.colorScheme.inverseSurface) { v, _ ->
-        Text("$v", style = MaterialTheme.typography.titleLarge)
-    }
-    val feeling = d.feelings[today]
-    Asked("Come ti senti?", feeling?.let { feelings[it - 1] })
-    Scale((1..5).toList(), feeling, { feelings[it - 1] }, { v -> model.update { it.copy(feelings = it.feelings + (today to v)) } }, chosen = ink, chosenInk = MaterialTheme.colorScheme.inverseSurface) { v, c -> Face(v, c) }
+    plan.policy.notes.forEach { Note(it) }
+    BigButton(if (done) "Allenati ancora" else "Inizia", Modifier.fillMaxWidth(), Segni.Avvia, 72.dp, onClick = onStart)
 }
 
 @Composable
-fun Asked(question: String, answer: String?) = Row(Modifier.fillMaxWidth().padding(top = 6.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-    Text(question, style = MaterialTheme.typography.titleSmall)
-    if (answer != null) Text(answer, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.End)
-}
-
-@Composable
-private fun Invite(title: String, why: String, go: String, onGo: () -> Unit, onDismiss: (() -> Unit)? = null) = Panel(color = MaterialTheme.colorScheme.primaryContainer) {
+private fun Invite(title: String, why: String, go: String, onGo: () -> Unit, onDismiss: (() -> Unit)? = null) = Panel(color = MaterialTheme.colorScheme.secondaryContainer) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(title, style = MaterialTheme.typography.titleLarge)
+        Text(title, style = MaterialTheme.typography.titleLargeEmphasized)
         Note(why)
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        SoftButton(go, strong = true, onClick = onGo)
-        if (onDismiss != null) TextButton(onDismiss, Modifier.align(Alignment.CenterVertically)) { Text("Non ora", color = MaterialTheme.colorScheme.onPrimaryContainer) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        BigButton(go, height = ButtonDefaults.MinHeight, onClick = onGo)
+        if (onDismiss != null) TextButton(onDismiss) { Text("Non ora", color = MaterialTheme.colorScheme.onSecondaryContainer) }
     }
 }
 
@@ -142,34 +142,27 @@ private fun ConnectHealth(model: AppModel) {
     Invite("Collega sonno e battito a riposo", "Così la sessione tiene conto di come hai recuperato.", "Collega", { ask.launch(Health.PERMISSIONS) }) { model.hide(SALUTE) }
 }
 
-@Composable
-private fun PlannedRow(p: PlannedExercise, modifier: Modifier, onClick: () -> Unit) = Row(
-    modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable(role = Role.Button, onClick = onClick),
-    Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
-) {
-    Thumbnail(p.exercise, Modifier.size(80.dp).clip(RoundedCornerShape(20.dp)))
-    Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
-        Text(p.exercise.name, style = MaterialTheme.typography.titleMedium)
-        Note(p.reason)
-    }
-    Column(Modifier.padding(end = 4.dp), horizontalAlignment = Alignment.End) {
-        val dose = p.exercise.dose
-        Text(if (p.sets == 1 && dose is Dose.Reps) "${p.target} volte" else (if (p.sets > 1) "${p.sets} × " else "") + dose.label(p.target).removeSuffix(" per lato"), style = MaterialTheme.typography.titleLarge)
-        if (dose.perSide) Text("per lato", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
+private fun GroupScope.planned(p: PlannedExercise, onClick: () -> Unit) {
+    val dose = p.exercise.dose
+    custom({ Thumbnail(p.exercise, Modifier.size(64.dp).clip(RoundedCornerShape(16.dp))) }, p.reason, onClick, {
+        Column(horizontalAlignment = Alignment.End) {
+            Text(if (p.sets == 1 && dose is Dose.Reps) "${p.target} volte" else (if (p.sets > 1) "${p.sets} × " else "") + dose.label(p.target).removeSuffix(" per lato"),
+                style = MaterialTheme.typography.titleMediumEmphasized, color = MaterialTheme.colorScheme.onSurface)
+            if (dose.perSide) Text("per lato", style = MaterialTheme.typography.labelMedium)
+        }
+    }) { Text(p.exercise.name, style = MaterialTheme.typography.titleMedium) }
 }
 
 @Composable
 private fun Blocked(plan: Plan.Blocked, onCleared: () -> Unit) {
     val context = LocalContext.current
     var ask by remember { mutableStateOf(false) }
-    val ink = MaterialTheme.colorScheme.onErrorContainer
     Panel(color = MaterialTheme.colorScheme.errorContainer) {
-        Text("Allenamenti in pausa", style = MaterialTheme.typography.headlineMedium)
+        Text("Allenamenti in pausa", style = MaterialTheme.typography.headlineMediumEmphasized)
         Text("${plan.symptom.date.format(dayFormat).replaceFirstChar(Char::uppercase)} hai segnalato: ${plan.symptom.symptom.label.lowercase()}. Sentiti con il medico prima di riprendere.", style = MaterialTheme.typography.bodyLarge)
         EmergencyText()
-        MainButton("Chiama il 112", color = MaterialTheme.colorScheme.error, ink = MaterialTheme.colorScheme.onError) { context.dialEmergency() }
-        TextButton({ ask = true }, Modifier.align(Alignment.CenterHorizontally)) { Text("Ho chiarito, riprendo", color = ink, style = MaterialTheme.typography.titleMedium) }
+        CallButton { context.dialEmergency() }
+        TextButton({ ask = true }, Modifier.align(Alignment.CenterHorizontally)) { Text("Ho chiarito, riprendo", color = MaterialTheme.colorScheme.onErrorContainer) }
     }
     if (ask) AlertDialog(
         onDismissRequest = { ask = false },
@@ -179,6 +172,10 @@ private fun Blocked(plan: Plan.Blocked, onCleared: () -> Unit) {
         dismissButton = { TextButton({ ask = false }) { Text("Non ancora") } },
     )
 }
+
+@Composable
+fun CallButton(onClick: () -> Unit) =
+    BigButton("Chiama il 112", Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError), onClick = onClick)
 
 @Composable
 fun EmergencyText(color: Color = MaterialTheme.colorScheme.onErrorContainer) = Text(

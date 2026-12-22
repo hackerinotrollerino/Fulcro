@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+
 package io.github.hackerinotrollerino.fulcro.ui
 
 import android.content.Intent
@@ -10,19 +12,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -70,63 +69,52 @@ fun ProfileScreen(model: AppModel, padding: PaddingValues, onTest: () -> Unit) {
     var told by remember { mutableStateOf<Symptom?>(null) }
     var heart by remember { mutableStateOf(false) }
 
-    LazyColumn(Modifier.fillMaxSize(), rememberLazyListState(), PaddingValues(Margine, padding.calculateTopPadding() + 16.dp, Margine, padding.calculateBottomPadding() + 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item { ScreenTitle("Profilo") }
+    Page("Profilo", padding) {
         item {
-            Panel {
-                Heading("Allenamento")
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Group("Allenamento") {
+                block {
                     Asked("Quanto vuoi spingere", null)
-                    Scale(Drive.entries, d.limits.drive, { it.label }, { v -> model.update { it.copy(limits = it.limits.copy(drive = v)) } })
+                    Choice(Drive.entries, d.limits.drive, { it.label }, { v -> model.update { it.copy(limits = it.limits.copy(drive = v)) } })
                     Note(d.limits.drive.note)
                 }
-                Divider()
-                SettingRow("Battito massimo", "Se lo superi l'orologio vibra e la sessione si ferma.", onClick = { heart = true }) {
-                    Text(d.limits.maxHeartRate?.toString() ?: "Nessuno", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                row("Battito massimo", "Se lo superi l'orologio vibra e la sessione si ferma.", Segni.Battito, Tint.ALERT, { heart = true }) {
+                    Text(d.limits.maxHeartRate?.toString() ?: "Nessuno", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 }
-                Divider()
-                Toggle("Voce guida", "Dice l'esercizio, il cambio lato e gli ultimi secondi. Abbassa la musica solo mentre parla.", d.voice, model::speak)
-                Divider()
-                SettingRow("Test iniziale", d.testDate?.let { "Fatto il ${it.format(shortDay)}. Rifallo ogni 4-6 settimane." } ?: "8 prove per capire da dove parti.", onClick = onTest)
+                toggle("Voce guida", "Dice l'esercizio, il cambio lato e gli ultimi secondi. Abbassa la musica solo mentre parla.", Segni.Parla, Tint.ONE, d.voice, model::speak)
+                row("Test iniziale", d.testDate?.let { "Fatto il ${it.format(shortDay)}. Rifallo ogni 4-6 settimane." } ?: "8 prove per capire da dove parti.", Segni.Test, Tint.THREE, onTest)
             }
         }
         item {
-            Panel {
-                Heading("Cosa hai in casa")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    for (g in Gear.entries) {
-                        val on = g in d.gear
-                        FilterChip(on, { model.update { it.copy(gear = if (on) it.gear - g else it.gear + g) } }, { Text(g.label, style = MaterialTheme.typography.labelLarge) },
-                            Modifier.height(44.dp), shape = CircleShape, leadingIcon = if (on) ({ Icon(Segni.Fatto, null, Modifier.size(18.dp)) }) else null,
-                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primaryContainer, selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer, selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer))
+            Group("Cosa hai in casa") {
+                block {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (g in Gear.entries) {
+                            val on = g in d.gear
+                            FilterChip(on, { model.update { it.copy(gear = if (on) it.gear - g else it.gear + g) } }, { Text(g.label) }, shape = CircleShape,
+                                leadingIcon = if (on) ({ Icon(Segni.Fatto, null, Modifier.size(18.dp)) }) else null)
+                        }
                     }
                 }
             }
         }
         item {
-            Panel {
-                Heading("Salute e orologio")
-                val linked = model.healthGranted.containsAll(Health.PERMISSIONS)
-                SettingRow("Connessione Salute", when {
+            val linked = model.healthGranted.containsAll(Health.PERMISSIONS)
+            Group("Salute e orologio") {
+                row("Connessione Salute", when {
                     !model.healthAvailable -> "Non disponibile su questo telefono."
                     linked -> "Collegata. Legge sonno e battito a riposo, scrive le sessioni."
                     else -> "Legge sonno e battito a riposo per dosare la sessione, e scrive gli allenamenti fatti."
-                }) { if (model.healthAvailable) { if (linked) Icon(Segni.Fatto, "Collegata", tint = MaterialTheme.colorScheme.primary) else SoftButton("Collega") { askHealth.launch(Health.PERMISSIONS) } } }
-                Divider()
-                SettingRow("Orologio", model.watchName?.let { "$it, collegato" } ?: "Nessun orologio con Fulcro raggiungibile.") {
-                    if (model.watchName == null) SoftButton("Cerca", onClick = model::refresh) else Icon(Segni.Fatto, "Collegato", tint = MaterialTheme.colorScheme.primary)
+                }, Segni.Sonno, Tint.THREE) { if (model.healthAvailable) { if (linked) Icon(Segni.Fatto, "Collegata", tint = MaterialTheme.colorScheme.primary) else SmallButton("Collega") { askHealth.launch(Health.PERMISSIONS) } } }
+                row("Orologio", model.watchName?.let { "$it, collegato" } ?: "Nessun orologio con Fulcro raggiungibile.", Segni.Orologio, Tint.ONE) {
+                    if (model.watchName == null) SmallButton("Cerca", onClick = model::refresh) else Icon(Segni.Fatto, "Collegato", tint = MaterialTheme.colorScheme.primary)
                 }
-                Divider()
-                SettingRow("Segnala un malessere", "La sessione si adatta.", onClick = { reporting = true })
+                row("Segnala un malessere", "La sessione si adatta.", Segni.Malessere, Tint.ALERT, { reporting = true })
             }
         }
         item {
-            Panel {
-                Heading("I tuoi dati")
-                Note("Vivono solo su questo telefono. Salva ogni tanto una copia, in un posto privato.")
-                SettingRow("Salva una copia", onClick = { export.launch("fulcro-${model.today}.json") })
-                Divider()
-                SettingRow("Ripristina da una copia", onClick = { import.launch(arrayOf("application/json")) })
+            Group("I tuoi dati") {
+                row("Salva una copia", "I dati vivono solo su questo telefono: tienine una copia in un posto privato.", Segni.Copia, Tint.TWO, { export.launch("fulcro-${model.today}.json") })
+                row("Ripristina da una copia", null, Segni.Ripristina, Tint.TWO, { import.launch(arrayOf("application/json")) })
             }
         }
         item { Updates() }
@@ -164,34 +152,32 @@ private fun HeartDialog(current: Int?, onDismiss: () -> Unit, onSave: (Int?) -> 
 }
 
 @Composable
-private fun Updates() = Panel {
+private fun Updates() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state by Updater.state.collectAsState()
     var allowed by remember { mutableStateOf(context.packageManager.canRequestPackageInstalls()) }
     val settings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { allowed = context.packageManager.canRequestPackageInstalls() }
-    Heading("Aggiornamenti")
-    SettingRow("Versione ${BuildConfig.VERSION_NAME}", when (val s = state) {
-        UpdateState.Unknown -> "Si aggiorna da sola."
-        UpdateState.Checking -> "Controllo in corso."
-        UpdateState.Latest -> "È la più recente. Si aggiorna da sola."
-        is UpdateState.Downloading -> "Scarico la ${s.name}."
-        is UpdateState.Ready -> "La ${s.name} è pronta: si installa da sola quando esci dall'app."
-        is UpdateState.Installing -> "Installo la ${s.name}."
-        is UpdateState.NeedsUser -> "Android chiede una conferma per installare."
-        is UpdateState.Failed -> "Ultimo controllo non riuscito: ${s.why}."
-    }) {
-        when (val s = state) {
-            is UpdateState.Ready -> SoftButton("Installa") { scope.launch { Updater.install(context.applicationContext) } }
-            is UpdateState.NeedsUser -> SoftButton("Conferma") { context.startActivity(s.confirm) }
-            is UpdateState.Downloading, is UpdateState.Installing, UpdateState.Checking -> Unit
-            else -> SoftButton("Controlla") { scope.launch { Updater.prepare(context.applicationContext) } }
+    Group("Aggiornamenti") {
+        row("Versione ${BuildConfig.VERSION_NAME}", when (val s = state) {
+            UpdateState.Unknown -> "Si aggiorna da sola."
+            UpdateState.Checking -> "Controllo in corso."
+            UpdateState.Latest -> "È la più recente. Si aggiorna da sola."
+            is UpdateState.Downloading -> "Scarico la ${s.name}."
+            is UpdateState.Ready -> "La ${s.name} è pronta: si installa da sola quando esci dall'app."
+            is UpdateState.Installing -> "Installo la ${s.name}."
+            is UpdateState.NeedsUser -> "Android chiede una conferma per installare."
+            is UpdateState.Failed -> "Ultimo controllo non riuscito: ${s.why}."
+        }, Segni.Aggiorna, Tint.ONE) {
+            when (val s = state) {
+                is UpdateState.Ready -> SmallButton("Installa") { scope.launch { Updater.install(context.applicationContext) } }
+                is UpdateState.NeedsUser -> SmallButton("Conferma") { context.startActivity(s.confirm) }
+                is UpdateState.Downloading, is UpdateState.Installing, UpdateState.Checking -> LoadingIndicator()
+                else -> SmallButton("Controlla") { scope.launch { Updater.prepare(context.applicationContext) } }
+            }
         }
-    }
-    if (!allowed) {
-        Divider()
-        SettingRow("Serve un permesso", "Una volta sola: lascia che Fulcro installi i suoi aggiornamenti.") {
-            SoftButton("Permetti") { settings.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))) }
+        if (!allowed) row("Serve un permesso", "Una volta sola: lascia che Fulcro installi i suoi aggiornamenti.", Segni.Fatto, Tint.THREE) {
+            SmallButton("Permetti") { settings.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))) }
         }
     }
 }

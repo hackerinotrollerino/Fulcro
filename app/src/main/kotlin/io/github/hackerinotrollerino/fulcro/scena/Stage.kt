@@ -73,6 +73,7 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
     private val ui = UiHelper(UiHelper.ContextErrorPolicy.DONT_CHECK)
     private var swapChain: SwapChain? = null
     private var released = false
+    private var shown = false
 
     private val files = ResourceLoader(engine)
     private var loading = true
@@ -240,6 +241,7 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        shown = true
         lastFrame = 0
         time = 0f
         startView()
@@ -247,34 +249,38 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
     }
 
     override fun onDetachedFromWindow() {
+        shown = false
         Choreographer.getInstance().removeFrameCallback(this)
         super.onDetachedFromWindow()
     }
 
     override fun doFrame(now: Long) {
-        if (released) return
+        // Se la vista viene tolta durante questo stesso fotogramma, la rimozione arriva tardi: senza controllo il ciclo ripartirebbe da solo.
+        if (released || !shown) return
         Choreographer.getInstance().postFrameCallback(this)
         val delta = if (lastFrame == 0L) 0f else ((now - lastFrame) / 1e9f).coerceAtMost(0.1f)
         lastFrame = now
         if (loading) {
             files.asyncUpdateLoad()
+            engine.flush()
             if (files.asyncGetLoadProgress() < 1f) return
             loading = false
             asset.releaseSourceData()
             scene.addEntities(asset.entities)
         }
-        if (!painted) return
+        // Ogni comando mandato al motore senza poi disegnare resta in coda, e la coda piena fa cadere l'app.
+        val target = swapChain
+        if (!painted || target == null || !ui.isReadyToRender) return
         if (playing && wanted?.still != true) time = (time + delta * speed) % animator.getAnimationDuration(clip)
         move(delta)
         animator.applyAnimation(clip, time)
         animator.updateBoneMatrices()
         aim()
-        val target = swapChain ?: return
-        if (ui.isReadyToRender && renderer.beginFrame(target, now)) {
+        if (renderer.beginFrame(target, now)) {
             renderer.render(view)
             renderer.endFrame()
             drawn++
-        }
+        } else engine.flush()
     }
 
     /** Inerzia del dito e ritorno alla vista iniziale. */

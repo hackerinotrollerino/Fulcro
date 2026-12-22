@@ -1,17 +1,13 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+
 package io.github.hackerinotrollerino.fulcro.ui
 
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -37,251 +33,250 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.contentColorFor
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import io.github.hackerinotrollerino.fulcro.core.PlannedExercise
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.temporal.TemporalAdjusters
 
-val Margine = 20.dp
-private val Angolo = RoundedCornerShape(24.dp)
-private val Tasto = RoundedCornerShape(18.dp)
+val Margine = 16.dp
+private val Grande = RoundedCornerShape(28.dp)
 
-// ---- Testi e superfici
+/** Fondo di tasti spenti, giorni e binari dentro un riquadro: più scuro del riquadro in entrambi i temi. */
+val trough: Color @Composable get() = if (isSystemInDarkTheme()) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceContainerHighest
 
+// ---- Pagina
+
+/** Schermata con il titolo grande che si riduce scorrendo. */
 @Composable
-fun Panel(modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.surfaceContainerLow, content: @Composable ColumnScope.() -> Unit) {
-    val ink = contentColorFor(color)
-    CompositionLocalProvider(LocalContentColor provides ink) {
-        Column(modifier.fillMaxWidth().clip(Angolo).background(color).padding(Margine), Arrangement.spacedBy(12.dp), content = content)
+fun Page(
+    title: String, padding: PaddingValues, subtitle: String? = null, state: LazyListState = rememberLazyListState(), bottom: Dp = 24.dp, content: LazyListScope.() -> Unit,
+) {
+    val bar = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer).nestedScroll(bar.nestedScrollConnection)) {
+        PageBar(title, subtitle, bar)
+        LazyColumn(Modifier.fillMaxSize(), state, PaddingValues(Margine, 8.dp, Margine, padding.calculateBottomPadding() + bottom), verticalArrangement = Arrangement.spacedBy(20.dp), content = content)
     }
 }
 
 @Composable
-fun ScreenTitle(text: String, modifier: Modifier = Modifier) =
-    Text(text, modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
+fun PageBar(title: String, subtitle: String?, scroll: androidx.compose.material3.TopAppBarScrollBehavior) = LargeFlexibleTopAppBar(
+    { Text(title) }, subtitle = subtitle?.let { { Text(it) } }, scrollBehavior = scroll,
+    colors = TopAppBarDefaults.topAppBarColors(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.colorScheme.surfaceContainer),
+)
+
+/** Riquadro libero, con lo stesso aspetto dei gruppi. */
+@Composable
+fun Panel(modifier: Modifier = Modifier, title: String? = null, color: Color = MaterialTheme.colorScheme.surfaceBright, content: @Composable ColumnScope.() -> Unit) =
+    Surface(modifier.fillMaxWidth(), Grande, color, contentColorFor(color).takeIf { it != Color.Unspecified } ?: MaterialTheme.colorScheme.onSurface) {
+        Column(Modifier.padding(20.dp), Arrangement.spacedBy(12.dp)) {
+            if (title != null) Heading(title)
+            content()
+        }
+    }
 
 @Composable
-fun Heading(text: String, modifier: Modifier = Modifier) =
-    Text(text, modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+fun Heading(text: String, modifier: Modifier = Modifier) = Text(text, modifier.semantics { heading() }, style = MaterialTheme.typography.titleLargeEmphasized)
 
-/** Testo di spiegazione: più piccolo e più tenue, in qualunque superficie si trovi. */
+/** Testo di spiegazione. */
 @Composable
 fun Note(text: String, modifier: Modifier = Modifier, align: TextAlign? = null) =
-    Text(text, modifier, style = MaterialTheme.typography.bodyMedium, color = LocalContentColor.current.copy(alpha = 0.74f), textAlign = align)
-
-@Composable
-fun Divider() = HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    Text(text, modifier, style = MaterialTheme.typography.bodyMedium, color = LocalContentColor.current.copy(alpha = 0.76f), textAlign = align)
 
 fun n(count: Int, one: String, many: String) = "$count ${if (count == 1) one else many}"
 
 fun List<String>.sentence(): String =
     (if (size < 2) joinToString() else dropLast(1).joinToString() + " e " + last()).replaceFirstChar(Char::uppercase)
 
-/** Entrata breve di una schermata o di un pannello: sale di poco e compare. */
+/** Entrata breve, con la molla del tema: sale di poco e compare. */
 fun Modifier.arrive(key: Any?): Modifier = composed {
     val shown = remember(key) { Animatable(0f) }
-    LaunchedEffect(key) { shown.animateTo(1f, tween(260, easing = FastOutSlowInEasing)) }
-    graphicsLayer { alpha = shown.value; translationY = (1 - shown.value) * 14.dp.toPx() }
+    val motion = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    LaunchedEffect(key) { shown.animateTo(1f, motion) }
+    graphicsLayer { alpha = shown.value.coerceIn(0f, 1f); translationY = (1 - shown.value) * 24.dp.toPx() }
+}
+
+// ---- Gruppi di righe, come nelle Impostazioni
+
+enum class Tint {
+    ONE, TWO, THREE, ALERT;
+
+    val container @Composable get() = with(MaterialTheme.colorScheme) { when (this@Tint) { ONE -> primaryContainer; TWO -> secondaryContainer; THREE -> tertiaryContainer; ALERT -> errorContainer } }
+    val ink @Composable get() = with(MaterialTheme.colorScheme) { when (this@Tint) { ONE -> onPrimaryContainer; TWO -> onSecondaryContainer; THREE -> onTertiaryContainer; ALERT -> onErrorContainer } }
+}
+
+@Composable
+fun RoundIcon(icon: ImageVector, tint: Tint, size: Dp = 40.dp) =
+    Box(Modifier.size(size).clip(CircleShape).background(tint.container), Alignment.Center) { Icon(icon, null, Modifier.size(size * 0.58f), tint = tint.ink) }
+
+class GroupScope {
+    internal val rows = mutableListOf<@Composable (ListItemShapes) -> Unit>()
+
+    /** Riga con icona, testo e valore o comando a destra. */
+    fun row(title: String, detail: String? = null, icon: ImageVector? = null, tint: Tint = Tint.TWO, onClick: (() -> Unit)? = null, trailing: @Composable (() -> Unit)? = null) {
+        val end: @Composable (() -> Unit)? = trailing ?: if (onClick != null) ({ Icon(Segni.Avanti, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }) else null
+        val start: @Composable (() -> Unit)? = icon?.let { { RoundIcon(it, tint) } }
+        custom(start, detail, onClick, end) { Text(title, style = MaterialTheme.typography.titleMedium) }
+    }
+
+    fun toggle(title: String, detail: String?, icon: ImageVector, tint: Tint, on: Boolean, onChange: (Boolean) -> Unit) {
+        rows += { shapes ->
+            SegmentedListItem(checked = on, onCheckedChange = onChange, shapes = shapes.copy(selectedShape = shapes.shape), leadingContent = { RoundIcon(icon, tint) },
+                supportingContent = detail?.let { { Text(it) } }, trailingContent = { Switch(on, null) }, verticalAlignment = Alignment.CenterVertically,
+                colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceBright, selectedContainerColor = MaterialTheme.colorScheme.surfaceBright)) { Text(title, style = MaterialTheme.typography.titleMedium) }
+        }
+    }
+
+    fun custom(leading: @Composable (() -> Unit)?, detail: String?, onClick: (() -> Unit)?, trailing: @Composable (() -> Unit)?, content: @Composable () -> Unit) {
+        rows += { shapes ->
+            val colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceBright)
+            val support: @Composable (() -> Unit)? = detail?.let { { Text(it) } }
+            if (onClick != null) SegmentedListItem(onClick = onClick, shapes = shapes, leadingContent = leading, trailingContent = trailing, supportingContent = support, verticalAlignment = Alignment.CenterVertically, colors = colors, content = content)
+            else SegmentedListItem(shapes, leadingContent = leading, trailingContent = trailing, supportingContent = support, verticalAlignment = Alignment.CenterVertically, colors = colors, content = content)
+        }
+    }
+
+    /** Riga con contenuto libero. */
+    fun block(content: @Composable ColumnScope.() -> Unit) {
+        rows += { shapes -> Surface(Modifier.fillMaxWidth(), shapes.shape, MaterialTheme.colorScheme.surfaceBright) { Column(Modifier.padding(16.dp), Arrangement.spacedBy(12.dp), content = content) } }
+    }
+}
+
+@Composable
+fun Group(title: String? = null, modifier: Modifier = Modifier, content: GroupScope.() -> Unit) = Column(modifier) {
+    if (title != null) Text(title, Modifier.padding(start = 16.dp, bottom = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    val rows = GroupScope().apply(content).rows
+    Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) { rows.forEachIndexed { i, row -> row(ListItemDefaults.segmentedShapes(i, rows.size)) } }
 }
 
 // ---- Tasti
 
-/** Fa partire il lavoro: l'unico tasto arancio. */
+/** Tasto con testo e icona. [height] sceglie fra le misure di Material: 56 medio, 96 grande. Premuto cambia forma. */
 @Composable
-fun WorkButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) =
-    Big(text, modifier, true, MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.onTertiary, onClick)
-
-@Composable
-fun MainButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, color: Color = MaterialTheme.colorScheme.primary, ink: Color = MaterialTheme.colorScheme.onPrimary, onClick: () -> Unit) =
-    Big(text, modifier, enabled, color, ink, onClick)
-
-@Composable
-private fun Big(text: String, modifier: Modifier, enabled: Boolean, color: Color, ink: Color, onClick: () -> Unit) =
-    Button(onClick, modifier.fillMaxWidth().heightIn(min = 64.dp), enabled, Tasto, ButtonDefaults.buttonColors(color, ink)) {
-        Text(text, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+fun BigButton(
+    text: String, modifier: Modifier = Modifier, icon: ImageVector? = null, height: Dp = ButtonDefaults.MediumContainerHeight, enabled: Boolean = true,
+    colors: ButtonColors = ButtonDefaults.buttonColors(), source: androidx.compose.foundation.interaction.MutableInteractionSource? = null, onClick: () -> Unit,
+) = Button(onClick, ButtonDefaults.shapesFor(height), modifier.heightIn(min = height), enabled, colors, contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp), interactionSource = source) {
+    if (icon != null) {
+        Icon(icon, null, Modifier.size(ButtonDefaults.iconSizeFor(height)))
+        Spacer(Modifier.width(8.dp))
     }
-
-/** Tasto di una riga o di un riquadro; [strong] quando è l'azione principale del riquadro. */
-@Composable
-fun SoftButton(text: String, modifier: Modifier = Modifier, strong: Boolean = false, onClick: () -> Unit) = Button(
-    onClick, modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(14.dp),
-    colors = if (strong) ButtonDefaults.buttonColors() else ButtonDefaults.buttonColors(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer),
-) { Text(text, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center) }
-
-private val vetro = Color(0xE8FFFFFF)
-private val inchiostro = Color(0xFF10272D)
-
-/** Tasto tondo sopra il palco 3D. La stanza è sempre chiara, quindi i colori non seguono il tema. */
-@Composable
-fun StageButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, on: Boolean = false, onClick: () -> Unit) =
-    Box(modifier.size(48.dp).clip(CircleShape).background(if (on) inchiostro else vetro).clickable(role = Role.Button, onClickLabel = label, onClick = onClick), Alignment.Center) {
-        Icon(icon, label, tint = if (on) Color.White else inchiostro)
-    }
+    Text(text, style = when { height >= 72.dp -> MaterialTheme.typography.titleLargeEmphasized; height >= 56.dp -> MaterialTheme.typography.titleMediumEmphasized; else -> MaterialTheme.typography.labelLargeEmphasized }, textAlign = TextAlign.Center)
+}
 
 @Composable
-fun StageLabel(modifier: Modifier = Modifier, color: Color = vetro, content: @Composable () -> Unit) =
-    CompositionLocalProvider(LocalContentColor provides if (color == vetro) inchiostro else Color.White) {
-        Row(modifier.heightIn(min = 48.dp).clip(CircleShape).background(color).padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { content() }
-    }
+fun SmallButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) = Button(onClick, ButtonDefaults.shapes(), modifier, colors = ButtonDefaults.filledTonalButtonColors()) { Text(text) }
 
-// ---- Scelte
-
-/** Scelta unica in una fila di caselle uguali. [mark] disegna il contenuto, [label] è ciò che legge lo screen reader. */
+/** Tasto tondo sopra il palco 3D. */
 @Composable
-fun <T> Scale(
-    options: List<T>, selected: T?, label: (T) -> String, onPick: (T) -> Unit, modifier: Modifier = Modifier,
-    chosen: Color = MaterialTheme.colorScheme.primary, chosenInk: Color = MaterialTheme.colorScheme.onPrimary,
-    mark: @Composable (T, Color) -> Unit = { v, _ -> Text(label(v), style = MaterialTheme.typography.labelLarge, maxLines = 1) },
-) = Row(modifier.fillMaxWidth().selectableGroup(), Arrangement.spacedBy(6.dp)) {
-    val idle = LocalContentColor.current
-    for (option in options) {
-        val on = option == selected
-        val back by animateColorAsState(if (on) chosen else idle.copy(alpha = 0.09f), tween(160), label = "casella")
-        val ink = if (on) chosenInk else idle
-        Box(Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(14.dp)).background(back)
-            .selectable(on, role = Role.RadioButton) { onPick(option) }
-            .semantics { contentDescription = label(option) }, Alignment.Center) {
-            CompositionLocalProvider(LocalContentColor provides ink) { mark(option, ink) }
-        }
+fun StageButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) =
+    FilledTonalIconButton(onClick, IconButtonDefaults.shapes(), modifier.size(48.dp)) { Icon(icon, label) }
+
+/** Etichetta a pillola, per dati brevi. */
+@Composable
+fun Tag(text: String, icon: ImageVector? = null, color: Color = MaterialTheme.colorScheme.secondaryContainer, dot: Color? = null) = Surface(shape = CircleShape, color = color) {
+    Row(Modifier.heightIn(min = 32.dp).padding(horizontal = 12.dp, vertical = 6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+        if (icon != null) Icon(icon, null, Modifier.size(18.dp))
+        if (dot != null) Box(Modifier.size(10.dp).clip(CircleShape).background(dot))
+        Text(text, style = MaterialTheme.typography.labelLarge)
     }
 }
 
-/** Livello a tacche crescenti: [level] piene su [of]. */
+/** Scelta unica fra tasti connessi: quello scelto diventa una pillola. */
 @Composable
-fun Notches(level: Int, of: Int, ink: Color, modifier: Modifier = Modifier) = Canvas(modifier.size((of * 6).dp, 20.dp)) {
-    val w = 4.dp.toPx()
-    val step = (size.width - w) / (of - 1)
-    for (i in 0 until of) {
-        val h = size.height * (0.3f + 0.7f * (i + 1) / of)
-        drawRoundRect(ink.copy(alpha = if (i < level) 1f else 0.25f), Offset(i * step, size.height - h), Size(w, h), CornerRadius(w / 2))
-    }
-}
-
-/** Faccia da 1 (giù) a 5 (su): la bocca segue il valore. */
-@Composable
-fun Face(value: Int, ink: Color) = Canvas(Modifier.size(28.dp)) {
-    val line = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
-    drawCircle(ink, size.width / 2 - 1.dp.toPx(), style = line)
-    for (x in listOf(0.36f, 0.64f)) drawCircle(ink, 1.6.dp.toPx(), Offset(size.width * x, size.height * 0.41f))
-    val bend = (value - 3) * 0.085f
-    val y = 0.66f - bend / 2
-    drawPath(Path().apply {
-        moveTo(size.width * 0.32f, size.height * y)
-        quadraticTo(size.width * 0.5f, size.height * (y + 2 * bend), size.width * 0.68f, size.height * y)
-    }, ink, style = line)
-}
-
-// ---- Righe
-
-/** Riga di impostazione: a sinistra cosa è, a destra il valore o un comando. */
-@Composable
-fun SettingRow(title: String, detail: String? = null, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, trailing: @Composable () -> Unit = { if (onClick != null) Icon(Segni.Avanti, null, tint = LocalContentColor.current.copy(alpha = 0.5f)) }) =
-    Row((if (onClick != null) modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick) else modifier).fillMaxWidth().heightIn(min = 52.dp).padding(vertical = 4.dp),
-        Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            if (detail != null) Note(detail)
-        }
-        trailing()
-    }
-
-@Composable
-fun Toggle(title: String, detail: String?, on: Boolean, onChange: (Boolean) -> Unit) =
-    SettingRow(title, detail, Modifier.clip(RoundedCornerShape(12.dp)).toggleable(on, role = Role.Switch, onValueChange = onChange)) { Switch(on, null) }
-
-/** Foglio che sale dal basso con un elenco di azioni. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun Sheet(title: String, detail: String? = null, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
-    ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(start = Margine, end = Margine, bottom = 20.dp).navigationBarsPadding(), Arrangement.spacedBy(4.dp)) {
-            Heading(title)
-            if (detail != null) Note(detail)
-            Spacer(Modifier.height(8.dp))
-            content()
+fun <T> Choice(options: List<T>, selected: T?, label: (T) -> String, onPick: (T) -> Unit, modifier: Modifier = Modifier, content: @Composable (T) -> Unit = { Text(label(it), maxLines = 1) }) =
+    Row(modifier.fillMaxWidth().selectableGroup(), Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+        options.forEachIndexed { i, option ->
+            ToggleButton(option == selected, { onPick(option) }, Modifier.weight(1f).height(56.dp).semantics { role = Role.RadioButton; contentDescription = label(option) },
+                shapes = when (i) {
+                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                    options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                },
+                colors = ToggleButtonDefaults.colors(containerColor = trough), contentPadding = PaddingValues(4.dp)) { content(option) }
         }
     }
 
-@Composable
-fun SheetRow(text: String, color: Color = MaterialTheme.colorScheme.onSurface, onClick: () -> Unit) =
-    Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = onClick), Alignment.CenterStart) {
-        Text(text, style = MaterialTheme.typography.titleMedium, color = color)
-    }
+private val facce by lazy(LazyThreadSafetyMode.NONE) { listOf(Segni.Faccia1, Segni.Faccia2, Segni.Faccia3, Segni.Faccia4, Segni.Faccia5) }
 
-// ---- Il segno di Fulcro
-
-/** La sessione come un'asta: un tratto per esercizio, lungo quanto dura, e il fulcro sotto il punto raggiunto. */
+/** Faccia da 1 (giù) a 5 (su). */
 @Composable
-fun Beam(items: List<PlannedExercise>, progress: (Int) -> Float, modifier: Modifier = Modifier, done: Color = MaterialTheme.colorScheme.tertiary, ink: Color = LocalContentColor.current, label: String? = null) {
-    val total = items.sumOf { it.seconds }.toFloat()
-    val reached = items.indices.sumOf { (items[it].seconds * progress(it)).toDouble() }.toFloat() / total
-    val at by animateFloatAsState(reached, tween(600, easing = FastOutSlowInEasing), label = "fulcro")
-    Canvas(modifier.fillMaxWidth().height(24.dp).then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier.clearAndSetSemantics { })) {
-        val gap = 3.dp.toPx()
-        val bar = 8.dp.toPx()
-        val room = size.width - gap * (items.size - 1)
-        var x = 0f
-        var before = 0f
-        var tip = 0f
-        items.forEachIndexed { i, item ->
-            val w = room * item.seconds / total
-            val part = ((at * total - before) / item.seconds).coerceIn(0f, 1f)
-            drawRoundRect(ink.copy(alpha = 0.26f), Offset(x, 0f), Size(w, bar), CornerRadius(bar / 2))
-            if (part > 0f) drawRoundRect(done, Offset(x, 0f), Size((w * part).coerceAtLeast(bar), bar), CornerRadius(bar / 2))
-            if (part > 0f || i == 0) tip = x + w * part
-            before += item.seconds
-            x += w + gap
-        }
-        val half = 7.dp.toPx()
-        val c = tip.coerceIn(half, size.width - half)
-        drawPath(Path().apply { moveTo(c, bar + 3.dp.toPx()); lineTo(c + half, size.height); lineTo(c - half, size.height); close() }, ink)
+fun Face(value: Int) = Icon(facce[value - 1], null, Modifier.size(28.dp))
+
+/** Domanda a sinistra, risposta scelta a destra. */
+@Composable
+fun Asked(question: String, answer: String?) = Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+    Text(question, style = MaterialTheme.typography.titleMedium)
+    if (answer != null) Text(answer, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.End)
+}
+
+// ---- Numeri e settimana
+
+/** Dato grande in un riquadro colorato. */
+@Composable
+fun Figure(value: String, label: String, tint: Tint, modifier: Modifier = Modifier) = Surface(modifier.semantics(mergeDescendants = true) { }, Grande, tint.container, tint.ink) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 18.dp)) {
+        Text(value, style = MaterialTheme.typography.headlineLargeEmphasized, maxLines = 1)
+        Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
     }
 }
 
-/** La settimana da lunedì a domenica, con i giorni allenati pieni. */
+/** La settimana da lunedì a domenica: i giorni allenati diventano un biscotto pieno. */
 @Composable
 fun WeekStrip(today: LocalDate, trained: Set<LocalDate>, modifier: Modifier = Modifier) {
     val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
@@ -289,17 +284,31 @@ fun WeekStrip(today: LocalDate, trained: Set<LocalDate>, modifier: Modifier = Mo
     Row(modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = "Questa settimana: ${n(days.count { it in trained }, "giorno", "giorni")} di allenamento" }, Arrangement.SpaceBetween) {
         for ((i, day) in days.withIndex()) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val now = day == today
-            Text("LMMGVSD"[i].toString(), style = MaterialTheme.typography.labelMedium, color = if (now) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
             val on = day in trained
-            Box(Modifier.size(34.dp).clip(CircleShape)
-                .background(if (on) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.surfaceVariant)
-                .then(if (now && !on) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape) else Modifier), Alignment.Center) {
-                if (on) Icon(Segni.Fatto, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onTertiary)
-                else Text("${day.dayOfMonth}", style = MaterialTheme.typography.labelMedium, color = if (day > today) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurface)
+            val colors = MaterialTheme.colorScheme
+            Text("LMMGVSD"[i].toString(), style = if (now) MaterialTheme.typography.labelLargeEmphasized else MaterialTheme.typography.labelLarge, color = if (now) colors.primary else colors.onSurfaceVariant)
+            Box(Modifier.size(40.dp).clip(if (on) MaterialShapes.Cookie9Sided.toShape() else CircleShape)
+                .background(if (on) colors.primary else if (now) colors.primaryContainer else trough), Alignment.Center) {
+                if (on) Icon(Segni.Fatto, null, Modifier.size(22.dp), tint = colors.onPrimary)
+                else Text("${day.dayOfMonth}", style = MaterialTheme.typography.labelLarge, color = if (now) colors.onPrimaryContainer else colors.onSurfaceVariant)
             }
         }
     }
 }
+
+// ---- Foglio dal basso
+
+@Composable
+fun Sheet(title: String, detail: String? = null, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
+    ModalBottomSheet(onDismiss, sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)), containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(start = Margine, end = Margine, bottom = 16.dp).navigationBarsPadding(), Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.padding(horizontal = 8.dp), Arrangement.spacedBy(4.dp)) {
+                Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmallEmphasized)
+                if (detail != null) Note(detail)
+            }
+            content()
+        }
+    }
 
 // ---- Palco e pannello
 
@@ -313,14 +322,13 @@ fun covered(top: Dp, bottom: Dp): PaddingValues = PaddingValues(top = WindowInse
  */
 @Composable
 fun StagePane(
-    share: Float, color: Color, stage: @Composable BoxScope.() -> Unit, footer: (@Composable ColumnScope.() -> Unit)? = null,
-    body: @Composable ColumnScope.() -> Unit,
+    share: Float, color: Color, ink: Color, stage: @Composable BoxScope.() -> Unit, footer: (@Composable ColumnScope.() -> Unit)? = null, body: @Composable ColumnScope.() -> Unit,
 ) = BoxWithConstraints(Modifier.fillMaxSize().background(color)) {
     val panel: @Composable (Modifier) -> Unit = { m ->
-        CompositionLocalProvider(LocalContentColor provides contentColorFor(color)) {
+        CompositionLocalProvider(LocalContentColor provides ink) {
             Column(m) {
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(Margine), Arrangement.spacedBy(14.dp), content = body)
-                if (footer != null) Column(Modifier.padding(start = Margine, end = Margine, bottom = 16.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally, footer)
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Margine, vertical = 20.dp), Arrangement.spacedBy(16.dp), content = body)
+                if (footer != null) Column(Modifier.padding(start = Margine, end = Margine, bottom = 12.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally, footer)
             }
         }
     }
@@ -330,8 +338,8 @@ fun StagePane(
         panel(Modifier.weight(1f).fillMaxHeight().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.End)))
     } else {
         val top = maxHeight * share
-        Box(Modifier.fillMaxWidth().height(top + 28.dp)) { stage() }
-        panel(Modifier.padding(top = top).fillMaxSize().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(color).navigationBarsPadding())
+        Box(Modifier.fillMaxWidth().height(top + 32.dp)) { stage() }
+        panel(Modifier.padding(top = top).fillMaxSize().clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)).background(color).navigationBarsPadding())
     }
 }
 

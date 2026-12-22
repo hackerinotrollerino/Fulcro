@@ -15,9 +15,8 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.ShortNavigationBar
+import androidx.compose.material3.ShortNavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,8 +52,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
-private enum class Tab(val label: String, val icon: ImageVector) {
-    OGGI("Oggi", Segni.Leva), ESERCIZI("Esercizi", Segni.Manubrio), ANDAMENTI("Andamenti", Segni.Colonne), PROFILO("Profilo", Segni.Persona),
+private enum class Tab(val label: String, val icon: ImageVector, val full: ImageVector) {
+    OGGI("Oggi", Segni.Oggi, Segni.OggiPieno), ESERCIZI("Esercizi", Segni.Manubrio, Segni.ManubrioPieno),
+    ANDAMENTI("Andamenti", Segni.Andamenti, Segni.AndamentiPieno), PROFILO("Profilo", Segni.Persona, Segni.PersonaPiena),
 }
 
 class MainActivity : ComponentActivity() {
@@ -64,7 +64,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        setContent { CompositionLocalProvider(LocalStage provides stage) { FulcroTheme { Surface(color = MaterialTheme.colorScheme.background) { Root(model) } } } }
+        setContent { CompositionLocalProvider(LocalStage provides stage) { FulcroTheme { Surface(color = MaterialTheme.colorScheme.surfaceContainer) { Root(model) } } } }
     }
 
     override fun onStart() {
@@ -109,10 +109,7 @@ private fun Root(model: AppModel) {
         // Quattro etichette in fila: oltre un certo ingrandimento andrebbero a capo.
         val density = LocalDensity.current
         CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.15f))) {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                for (t in Tab.entries) NavigationBarItem(tab == t, { tab = t }, { Icon(t.icon, null) }, label = { Text(t.label, style = MaterialTheme.typography.labelMedium, maxLines = 1) },
-                    colors = NavigationBarItemDefaults.colors(selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer, indicatorColor = MaterialTheme.colorScheme.primaryContainer, selectedTextColor = MaterialTheme.colorScheme.onSurface))
-            }
+            ShortNavigationBar { for (t in Tab.entries) ShortNavigationBarItem(tab == t, { tab = t }, { Icon(if (tab == t) t.full else t.icon, null) }, { Text(t.label, maxLines = 1) }) }
         }
     }) { padding ->
         val start: (Exercise) -> Unit = { open = listOf(it.id) }
@@ -127,8 +124,6 @@ private fun Root(model: AppModel) {
                     }
                 }
             }
-            // Il contenuto che scorre non deve mescolarsi con l'ora e le icone di sistema.
-            Spacer(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(MaterialTheme.colorScheme.background))
         }
     }
 }

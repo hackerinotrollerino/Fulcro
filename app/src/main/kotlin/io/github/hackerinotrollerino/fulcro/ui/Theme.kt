@@ -1,15 +1,19 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package io.github.hackerinotrollerino.fulcro.ui
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Typography
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
@@ -23,60 +27,42 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import io.github.hackerinotrollerino.fulcro.R
 
-/*
- * Due inchiostri, come nei vecchi manuali di ginnastica: il petrolio disegna la struttura, l'arancio segna il lavoro
- * (muscoli attivi, fatica, il tasto che fa partire). Il rosso è solo per la sicurezza.
- * inverseSurface è la "copertina" petrolio, tertiary l'arancio pieno, onTertiaryContainer l'arancio per i testi.
- */
-private val light = lightColorScheme(
-    primary = Color(0xFF0F5563), onPrimary = Color.White, primaryContainer = Color(0xFFD3E5E7), onPrimaryContainer = Color(0xFF0B3843),
-    secondary = Color(0xFF4C6066), onSecondary = Color.White, secondaryContainer = Color(0xFFDDE6E5), onSecondaryContainer = Color(0xFF10272D),
-    tertiary = Color(0xFFF07B3A), onTertiary = Color(0xFF10272D), tertiaryContainer = Color(0xFFFBE3D4), onTertiaryContainer = Color(0xFF9A3B08),
-    background = Color(0xFFEEF2F0), onBackground = Color(0xFF10272D), surface = Color(0xFFEEF2F0), onSurface = Color(0xFF10272D),
-    surfaceVariant = Color(0xFFDFE6E4), onSurfaceVariant = Color(0xFF4C6066),
-    surfaceContainerLowest = Color.White, surfaceContainerLow = Color.White, surfaceContainer = Color(0xFFF7F9F8),
-    surfaceContainerHigh = Color.White, surfaceContainerHighest = Color(0xFFDFE6E4),
-    outline = Color(0xFF7D8E91), outlineVariant = Color(0xFFD2DBD9),
-    inverseSurface = Color(0xFF0E3F4A), inverseOnSurface = Color(0xFFEEF5F3), inversePrimary = Color(0xFFA9CCD0),
-    error = Color(0xFFB3261E), onError = Color.White, errorContainer = Color(0xFFF7DAD6), onErrorContainer = Color(0xFF5E120D),
-)
-private val dark = darkColorScheme(
-    primary = Color(0xFF8FD0D8), onPrimary = Color(0xFF06262D), primaryContainer = Color(0xFF1D4B55), onPrimaryContainer = Color(0xFFD3EBEE),
-    secondary = Color(0xFFA3B9BB), onSecondary = Color(0xFF0A1E23), secondaryContainer = Color(0xFF1E3D45), onSecondaryContainer = Color(0xFFE8F0EE),
-    tertiary = Color(0xFFFF9A62), onTertiary = Color(0xFF10272D), tertiaryContainer = Color(0xFF4A2A18), onTertiaryContainer = Color(0xFFFFB48A),
-    background = Color(0xFF0A1E23), onBackground = Color(0xFFE8F0EE), surface = Color(0xFF0A1E23), onSurface = Color(0xFFE8F0EE),
-    surfaceVariant = Color(0xFF1E3D45), onSurfaceVariant = Color(0xFFA3B9BB),
-    surfaceContainerLowest = Color(0xFF08191D), surfaceContainerLow = Color(0xFF112B31), surfaceContainer = Color(0xFF0E252B),
-    surfaceContainerHigh = Color(0xFF16343B), surfaceContainerHighest = Color(0xFF1E3D45),
-    outline = Color(0xFF6F8A8E), outlineVariant = Color(0xFF244149),
-    inverseSurface = Color(0xFF174853), inverseOnSurface = Color(0xFFEEF5F3), inversePrimary = Color(0xFFA9CCD0),
-    error = Color(0xFFF2B8B2), onError = Color(0xFF601410), errorContainer = Color(0xFF7A221B), onErrorContainer = Color(0xFFFBDDD9),
-)
-
+/** Google Sans Flex: [round] arrotonda i terminali, come nei titoli e nell'orologio dei Pixel. */
 @OptIn(ExperimentalTextApi::class)
-private fun archivo(weight: Int, width: Float) = Font(R.font.archivo, FontWeight(weight),
-    variationSettings = FontVariation.Settings(FontVariation.weight(weight), FontVariation.width(width)))
+private fun flex(weight: Int, round: Float, optical: Float) = Font(R.font.google_sans_flex, FontWeight(weight),
+    variationSettings = FontVariation.Settings(FontVariation.weight(weight), FontVariation.Setting("ROND", round), FontVariation.Setting("opsz", optical)))
 
-private val Testo = FontFamily(archivo(400, 100f), archivo(500, 100f), archivo(600, 100f), archivo(700, 100f))
-private val Titoli = FontFamily(archivo(700, 110f))
+private val Testo = FontFamily(flex(400, 0f, 18f), flex(500, 0f, 18f), flex(600, 0f, 18f), flex(700, 0f, 18f))
+private val Titoli = FontFamily(flex(400, 100f, 48f), flex(500, 100f, 48f), flex(600, 100f, 48f), flex(700, 100f, 48f))
 
-private fun title(size: Int, line: Int, tight: Float = -0.01f) =
-    TextStyle(fontFamily = Titoli, fontWeight = FontWeight.Bold, fontSize = size.sp, lineHeight = line.sp, letterSpacing = (size * tight).sp, fontFeatureSettings = "tnum")
-private fun text(size: Int, line: Int, weight: Int = 400) =
-    TextStyle(fontFamily = Testo, fontWeight = FontWeight(weight), fontSize = size.sp, lineHeight = line.sp, letterSpacing = 0.sp, fontFeatureSettings = "tnum")
+private fun TextStyle.title(weight: Int) = copy(fontFamily = Titoli, fontWeight = FontWeight(weight), letterSpacing = 0.sp)
+private fun TextStyle.text(weight: Int) = copy(fontFamily = Testo, fontWeight = FontWeight(weight), letterSpacing = 0.sp, fontFeatureSettings = "tnum")
 
-/** Le cifre "display" si leggono a due metri, con il telefono a terra. */
-private val type = Typography(
-    displayLarge = title(136, 128, -0.03f), displayMedium = title(72, 72, -0.02f), displaySmall = title(44, 46, -0.02f),
-    headlineLarge = title(34, 38), headlineMedium = title(27, 32), headlineSmall = title(22, 27),
-    titleLarge = title(19, 24, 0f), titleMedium = text(17, 22, 600), titleSmall = text(15, 20, 600),
-    bodyLarge = text(17, 25), bodyMedium = text(15, 21), bodySmall = text(13, 18),
-    labelLarge = text(15, 20, 600), labelMedium = text(13, 17, 500), labelSmall = text(12, 15, 500),
-)
+/** Le misure sono quelle di Material 3; le varianti "Emphasized" sono più pesanti. */
+private val type = Typography().run {
+    Typography(
+        displayLarge = displayLarge.title(500), displayMedium = displayMedium.title(500), displaySmall = displaySmall.title(500),
+        headlineLarge = headlineLarge.title(500), headlineMedium = headlineMedium.title(500), headlineSmall = headlineSmall.title(500),
+        titleLarge = titleLarge.title(500), titleMedium = titleMedium.text(600), titleSmall = titleSmall.text(600),
+        bodyLarge = bodyLarge.text(400), bodyMedium = bodyMedium.text(400), bodySmall = bodySmall.text(400),
+        labelLarge = labelLarge.text(600), labelMedium = labelMedium.text(500), labelSmall = labelSmall.text(500),
+        displayLargeEmphasized = displayLarge.title(700), displayMediumEmphasized = displayMedium.title(700), displaySmallEmphasized = displaySmall.title(700),
+        headlineLargeEmphasized = headlineLarge.title(700), headlineMediumEmphasized = headlineMedium.title(700), headlineSmallEmphasized = headlineSmall.title(700),
+        titleLargeEmphasized = titleLarge.title(600), titleMediumEmphasized = titleMedium.text(700), titleSmallEmphasized = titleSmall.text(700),
+        bodyLargeEmphasized = bodyLarge.text(600), bodyMediumEmphasized = bodyMedium.text(600), bodySmallEmphasized = bodySmall.text(600),
+        labelLargeEmphasized = labelLarge.text(700), labelMediumEmphasized = labelMedium.text(700), labelSmallEmphasized = labelSmall.text(700),
+    )
+}
 
+/** Cifre grandi: quelle della sessione si leggono a due metri, con il telefono a terra. */
+fun figures(size: Int) = TextStyle(fontFamily = Titoli, fontWeight = FontWeight.Bold, fontSize = size.sp, lineHeight = size.sp, letterSpacing = (-0.02 * size).sp, fontFeatureSettings = "tnum")
+
+/** Stile dei Pixel: Material 3 Expressive con i colori presi dallo sfondo del telefono. */
 @Composable
-fun FulcroTheme(content: @Composable () -> Unit) =
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) dark else light, typography = type, content = content)
+fun FulcroTheme(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    MaterialExpressiveTheme(if (isSystemInDarkTheme()) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context), MotionScheme.expressive(), typography = type, content = content)
+}
 
 /** Le schede si leggono in verticale; palco, sessione e test seguono invece il telefono, che a terra spesso sta di lato. */
 @Composable
