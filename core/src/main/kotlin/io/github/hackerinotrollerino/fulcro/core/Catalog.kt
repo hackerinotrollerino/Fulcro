@@ -99,9 +99,9 @@ object Catalog {
             ESPIRA_SFORZO, listOf("Lasciarsi cadere sulla sedia", "Ginocchia che cedono verso l'interno"),
         ),
         Exercise(
-            "polpacci", "Sollevamento sui polpacci", GAMBE, LEGGERO, setOf(POLPACCI), gear = setOf(SEDIA),
+            "polpacci", "Sollevamento sui polpacci", GAMBE, LEGGERO, setOf(POLPACCI), gear = setOf(MURO),
             dose = Dose.Reps(8, 15, secondsPerRep = 3),
-            steps = listOf("In piedi, una mano sullo schienale.", "Sali sulle punte.", "Scendi piano fino ad appoggiare i talloni."),
+            steps = listOf("In piedi davanti al muro, mani appoggiate.", "Sali sulle punte.", "Scendi piano fino ad appoggiare i talloni."),
             breathing = ESPIRA_SFORZO, mistakes = listOf("Dondolare in avanti", "Scendere di colpo"),
         ),
         Exercise(
@@ -147,10 +147,10 @@ object Catalog {
             ESPIRA_SFORZO, listOf("Dondolare con la schiena", "Elastico rovinato o fissato male"),
         ),
         Exercise(
-            "equilibrio", "Equilibrio su una gamba", EQUILIBRIO, LEGGERO, setOf(GLUTEI), setOf(POLPACCI), setOf(SEDIA),
+            "equilibrio", "Equilibrio su una gamba", EQUILIBRIO, LEGGERO, setOf(GLUTEI), setOf(POLPACCI), setOf(MURO),
             Dose.Seconds(15, 30, perSide = true),
-            listOf("In piedi accanto a una sedia, una mano pronta.", "Solleva un piede da terra.", "Resta alto, sguardo su un punto fermo."),
-            RESPIRO_LIBERO, listOf("Bloccare il ginocchio", "Allontanarsi dall'appoggio"),
+            listOf("In piedi accanto al muro, una mano appoggiata.", "Solleva un piede da terra.", "Resta alto, sguardo su un punto fermo."),
+            RESPIRO_LIBERO, listOf("Bloccare il ginocchio", "Allontanarsi dal muro"),
         ),
         Exercise(
             "marcia", "Marcia sul posto", FIATO, LEGGERO, setOf(FLESSORI_ANCA), setOf(QUADRICIPITI, POLPACCI), emptySet(),

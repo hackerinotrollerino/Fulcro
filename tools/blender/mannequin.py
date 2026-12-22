@@ -55,6 +55,7 @@ def build():
             body.vertex_groups.remove(g)
     body.name, rig.name = "Corpo", "Scheletro"
     paint(body, rig)
+    smooth_borders(body)
     for p in body.data.polygons:
         p.use_smooth = True
     return body, rig
@@ -121,6 +122,34 @@ def paint(body, rig):
         if r == "ADDOME" and abs(c.x) > 0.095:
             r = "OBLIQUI"
         poly.material_index = slot[r]
+
+
+def smooth_borders(body, rounds=25):
+    """I confini fra regioni seguono le facce e verrebbero a scalini: li si liscia restando sulla superficie."""
+    import bmesh
+    from mathutils.bvhtree import BVHTree
+    bm = bmesh.new()
+    bm.from_mesh(body.data)
+    # Prima le facce isolate prendono la regione dei vicini.
+    for _ in range(3):
+        for f in bm.faces:
+            near = [g.material_index for e in f.edges for g in e.link_faces if g is not f]
+            top = max(set(near), key=near.count) if near else f.material_index
+            if near.count(top) >= 3:
+                f.material_index = top
+    tree = BVHTree.FromBMesh(bm)
+    links = {}
+    for e in bm.edges:
+        if len(e.link_faces) == 2 and e.link_faces[0].material_index != e.link_faces[1].material_index:
+            a, b = e.verts
+            links.setdefault(a, []).append(b)
+            links.setdefault(b, []).append(a)
+    for _ in range(rounds):
+        moved = {v: v.co.lerp((n[0].co + n[1].co) / 2, 0.5) for v, n in links.items() if len(n) == 2}
+        for v, co in moved.items():
+            v.co = tree.find_nearest(co)[0]
+    bm.to_mesh(body.data)
+    bm.free()
 
 
 def preview(path, targets):
