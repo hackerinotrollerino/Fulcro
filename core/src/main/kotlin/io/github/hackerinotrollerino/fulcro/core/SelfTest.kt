@@ -8,7 +8,7 @@ object SelfTest {
     private fun ease(easy: String, middle: String, hard: String) = listOf(TestAnswer(easy, 90), TestAnswer(middle, 50), TestAnswer(hard, 15))
 
     val steps = listOf(
-        TestStep(Area.POSTURA, "angeli_muro", "Testa al muro", "Appoggia al muro talloni, sedere e schiena, sguardo dritto. La nuca tocca il muro?",
+        TestStep(Area.POSTURA, "angeli_muro", "Testa al muro", "Piedi un passo avanti, sedere e schiena appoggiati al muro, sguardo dritto. La nuca tocca il muro?",
             ease("Sì, senza sforzo", "Solo spingendo", "No, resta staccata")),
         TestStep(Area.MOBILITA, "libro_aperto", "Apertura del busto", "Sdraiato su un fianco, apri il braccio verso l'altro lato. Fin dove arrivi senza forzare?",
             ease("Vicino a terra", "A metà", "Poco, tira subito")),

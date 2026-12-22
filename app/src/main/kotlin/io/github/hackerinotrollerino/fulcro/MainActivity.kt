@@ -108,7 +108,7 @@ private fun Root(model: AppModel) {
                 model.update { it.copy(test = result, testDate = model.today) }
             }
             exercise != null -> ExerciseDetail(exercise, padding) { open = null }
-            tab == Tab.OGGI -> TodayScreen(model, padding, { open = it.id }, { tab = Tab.PROFILO }, { testing = true }, { tab = Tab.PROFILO })
+            tab == Tab.OGGI -> TodayScreen(model, padding, { open = it.id }, { tab = Tab.PROFILO }, { testing = true })
             tab == Tab.ESERCIZI -> ExerciseList(padding) { open = it.id }
             tab == Tab.ANDAMENTI -> TrendsScreen(model.data, model.today, padding) { open = it.id }
             else -> ProfileScreen(model, padding, profile) { testing = true }

@@ -1,5 +1,6 @@
 package io.github.hackerinotrollerino.fulcro.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.health.connect.client.PermissionController
 import io.github.hackerinotrollerino.fulcro.AppModel
 import io.github.hackerinotrollerino.fulcro.core.Dose
 import io.github.hackerinotrollerino.fulcro.core.Exercise
@@ -31,6 +34,8 @@ import io.github.hackerinotrollerino.fulcro.core.Plan
 import io.github.hackerinotrollerino.fulcro.core.PlannedExercise
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import io.github.hackerinotrollerino.fulcro.dati.Health
+import kotlinx.coroutines.launch
 
 private val dayFormat = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ITALIAN)
 private val feelings = listOf(1 to "Molto stanco", 2 to "Stanco", 3 to "Normale", 4 to "Bene", 5 to "Ottimo")
@@ -39,7 +44,9 @@ fun Dose.label(target: Int, long: Boolean = false): String =
     "$target" + (if (this is Dose.Seconds) (if (long) " secondi" else " s") else if (long) " ripetizioni" else "") + if (perSide) " per lato" else ""
 
 @Composable
-fun TodayScreen(model: AppModel, padding: PaddingValues, onOpen: (Exercise) -> Unit, onDoctor: () -> Unit, onTest: () -> Unit, onHealth: () -> Unit) {
+fun TodayScreen(model: AppModel, padding: PaddingValues, onOpen: (Exercise) -> Unit, onDoctor: () -> Unit, onTest: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val askHealth = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { scope.launch { model.syncHealth() } }
     val d = model.data
     val today = model.today
     val plan = remember(d, today) { d.plan(today) }
@@ -60,7 +67,7 @@ fun TodayScreen(model: AppModel, padding: PaddingValues, onOpen: (Exercise) -> U
         val missing = buildList {
             if (!d.limits.cleared) add(Triple("Indicazioni del medico", "Finché mancano, solo esercizi leggeri.", onDoctor))
             if (d.testDate == null) add(Triple("Test iniziale", "8 prove leggere, circa 10 minuti. Trova i punti deboli.", onTest))
-            if (model.healthAvailable && model.healthGranted.isEmpty()) add(Triple("Sonno e battito a riposo", "Per adattare la sessione a come hai recuperato.", onHealth))
+            if (model.healthAvailable && model.healthGranted.isEmpty()) add(Triple("Sonno e battito a riposo", "Per adattare la sessione a come hai recuperato.") { askHealth.launch(Health.PERMISSIONS) })
         }
         if (missing.isNotEmpty()) item {
             Panel(color = MaterialTheme.colorScheme.secondaryContainer) {
