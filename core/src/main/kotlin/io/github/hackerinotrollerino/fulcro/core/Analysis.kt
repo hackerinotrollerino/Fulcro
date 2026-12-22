@@ -72,7 +72,7 @@ object Analysis {
             val fromTest = 40 * (1 - (tested ?: 50).coerceIn(0, 100) / 100.0)
             if (tested != null && tested < 40) reasons += "Punto debole nel test"
             val missing = 1 - (sets.size.toDouble() / target.getValue(area)).coerceAtMost(1.0)
-            if (missing > 0.5) reasons += "Poco allenata nelle ultime due settimane"
+            if (missing > 0.5 && history.isNotEmpty()) reasons += "Poco allenata nelle ultime due settimane"
             val fatigue = fatigue(sets, restingHr)
             if (fatigue != null && fatigue > 0.5) reasons += "Qui fai più fatica"
             val score = fromTest + 30 * missing + 30 * (fatigue ?: 0.3) + (priority[area] ?: 0)

@@ -1,6 +1,10 @@
+@file:UseSerializers(DateSerializer::class)
+
 package io.github.hackerinotrollerino.fulcro.core
 
 import java.time.LocalDate
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.UseSerializers
 
 enum class Muscle(val label: String) {
     COLLO("Collo"), PETTO("Petto"), SPALLE("Spalle"), BRACCIA("Braccia"),
@@ -63,6 +67,7 @@ data class Exercise(
 )
 
 /** Una serie eseguita. I valori del battito mancano se l'orologio non c'era. */
+@Serializable
 data class SetRecord(
     val exerciseId: String,
     val date: LocalDate,
@@ -84,8 +89,10 @@ enum class Symptom(val label: String) {
 }
 
 /** [cleared] diventa vero solo quando l'utente conferma di averne parlato con il medico. */
+@Serializable
 data class SymptomRecord(val date: LocalDate, val symptom: Symptom, val cleared: Boolean = false)
 
+@Serializable
 data class DayHealth(
     val date: LocalDate, val sleepMinutes: Int? = null, val restingHr: Int? = null, val hrvMs: Double? = null,
 )

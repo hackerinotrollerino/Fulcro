@@ -22,6 +22,8 @@ object Planner {
     const val CAMBIO_SECONDI = 20
     const val MINUTI_MINIMI = 10
     private const val GIORNI_FORZA_SETTIMANA = 3
+    /** Prima di questi giorni di allenamento il corpo si sta ancora abituando: al massimo due serie. */
+    const val GIORNI_AVVIO = 6
 
     /** Giorni con almeno una serie di forza non leggera. */
     fun strengthDays(history: List<SetRecord>): Set<LocalDate> = history.filter {
@@ -89,6 +91,7 @@ object Planner {
             return PlannedExercise(e, block, sets, nextTarget(e, history, policy), pause, why)
         }
 
+        val seasoned = history.distinctBy { it.date }.size >= GIORNI_AVVIO
         val budget = maxOf(minutes, MINUTI_MINIMI) * 60
         val warm = listOf(
             make(Catalog.get("respirazione"), Block.RISCALDAMENTO, 1, "Prepara il respiro"),
@@ -109,12 +112,14 @@ object Planner {
         val main = mutableListOf<PlannedExercise>()
         val order = needs.map { it.area }.filter { it != Area.POSTURA && it != Area.RESPIRO }
         var progress = true
+        val most = maxOf(3, minutes / 5) // Pochi esercizi fatti bene: cambiare posizione di continuo stanca e basta.
         while (progress) {
             progress = false
             for (area in order) {
+                if (main.size >= most) break
                 val e = pick(area) ?: continue
                 val why = byNeed[area]?.reasons?.firstOrNull() ?: area.label
-                val item = listOf(3, 2, 1).filter { it < 3 || readiness.level == ReadinessLevel.PIENO }
+                val item = listOf(3, 2, 1).filter { it < 3 || (readiness.level == ReadinessLevel.PIENO && seasoned) }
                     .map { make(e, Block.PRINCIPALE, it, why) }.firstOrNull { it.seconds <= left }
                 if (item == null) { used -= e.id; continue }
                 main += item; left -= item.seconds; progress = true

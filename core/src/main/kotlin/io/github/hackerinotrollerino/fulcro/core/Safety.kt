@@ -1,11 +1,16 @@
+@file:UseSerializers(DateSerializer::class)
+
 package io.github.hackerinotrollerino.fulcro.core
 
 import java.time.LocalDate
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.UseSerializers
 
 /**
  * Limiti decisi dal medico e inseriti dall'utente. L'app non ne calcola mai uno da sola:
  * le formule per età (tipo 220 - età) non valgono per chi ha una risposta del battito non standard.
  */
+@Serializable
 data class MedicalLimits(
     val cleared: Boolean = false,
     val maxHeartRate: Int? = null,

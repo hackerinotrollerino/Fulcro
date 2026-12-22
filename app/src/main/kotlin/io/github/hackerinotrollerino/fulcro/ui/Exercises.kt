@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.hackerinotrollerino.fulcro.core.Area
@@ -76,9 +77,9 @@ fun Title(text: String, subtitle: String? = null) {
 }
 
 @Composable
-fun ExerciseRow(exercise: Exercise, detail: String = exercise.primary.joinToString { it.label }, onClick: () -> Unit) {
+fun ExerciseRow(exercise: Exercise, detail: String = exercise.primary.joinToString { it.label }, horizontal: Dp = 20.dp, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = horizontal, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Thumbnail(exercise, Modifier.size(76.dp).clip(RoundedCornerShape(16.dp)))
