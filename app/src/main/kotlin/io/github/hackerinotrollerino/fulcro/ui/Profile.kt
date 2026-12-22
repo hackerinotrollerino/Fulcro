@@ -84,6 +84,7 @@ fun ProfileScreen(model: AppModel, padding: PaddingValues, onTest: () -> Unit) {
                 row("Test iniziale", d.testDate?.let { "Fatto il ${it.format(shortDay)}. Rifallo ogni 4-6 settimane." } ?: "8 prove per capire da dove parti.", Segni.Test, Tint.THREE, onTest)
             }
         }
+        item { ReminderGroup(model) }
         item {
             Group("Cosa hai in casa") {
                 block {

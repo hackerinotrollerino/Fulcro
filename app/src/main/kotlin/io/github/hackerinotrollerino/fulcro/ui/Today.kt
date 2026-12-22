@@ -56,9 +56,10 @@ private val dayFormat = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ITALIA
 private val feelings = listOf("Molto stanco", "Stanco", "Normale", "Bene", "Ottimo")
 private val durations = listOf(10, 15, 25, 35, 45)
 private const val SALUTE = "salute"
+private const val AVVISI = "avvisi"
 
 @Composable
-fun TodayScreen(model: AppModel, padding: PaddingValues, onOpen: (Exercise) -> Unit, onTest: () -> Unit) {
+fun TodayScreen(model: AppModel, padding: PaddingValues, onOpen: (Exercise) -> Unit, onHealth: () -> Unit, onTest: () -> Unit) {
     val d = model.data
     val today = model.today
     val plan = remember(d, today) { d.plan(today) }
@@ -68,12 +69,13 @@ fun TodayScreen(model: AppModel, padding: PaddingValues, onOpen: (Exercise) -> U
     val coverGone by remember { derivedStateOf { list.firstVisibleItemIndex > 1 } }
     Box(Modifier.fillMaxSize()) {
         Page("Oggi", padding, today.format(dayFormat).replaceFirstChar(Char::uppercase), list, bottom = 112.dp) {
-            item("settimana") { Panel { WeekStrip(today, remember(d.sessions) { d.sessions.filter { it.counts }.map { it.date }.toSet() }) } }
+            item("settimana") { HealthCard(d, today, onHealth) }
             when (plan) {
                 is Plan.Blocked -> item("pausa") { Blocked(plan, model::clearSymptoms) }
                 is Plan.Session -> {
                     item("copertina") { Cover(d, today, plan, done) { model.start(plan) } }
                     if (d.testDate == null) item("test") { Invite("Prima volta? Fai il test", "8 prove, circa 10 minuti: decide da che livello parti.", "Inizia il test", onTest) }
+                    else if (d.reminders.on && !model.nudged && AVVISI !in d.hidden) item("avvisi") { Invite("Ti ricordo io quando allenarti?", "Un avviso al giorno all'ora giusta, e mai se ti sei già allenato.", "Sì, avvisami", askToNotify(model)) { model.hide(AVVISI) } }
                     else if (model.healthAvailable && model.healthGranted.isEmpty() && SALUTE !in d.hidden) item("salute") { ConnectHealth(model) }
                     item("adatta") {
                         Group("Adatta la sessione") {

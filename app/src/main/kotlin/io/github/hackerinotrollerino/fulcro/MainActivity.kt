@@ -1,5 +1,6 @@
 package io.github.hackerinotrollerino.fulcro
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -31,12 +32,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import io.github.hackerinotrollerino.fulcro.avvisi.Nudges
 import io.github.hackerinotrollerino.fulcro.core.Catalog
 import io.github.hackerinotrollerino.fulcro.core.Exercise
 import io.github.hackerinotrollerino.fulcro.scena.Stage
 import io.github.hackerinotrollerino.fulcro.ui.ExerciseDetail
 import io.github.hackerinotrollerino.fulcro.ui.ExerciseList
 import io.github.hackerinotrollerino.fulcro.ui.FulcroTheme
+import io.github.hackerinotrollerino.fulcro.ui.HealthScreen
 import io.github.hackerinotrollerino.fulcro.ui.LocalStage
 import io.github.hackerinotrollerino.fulcro.ui.ProfileScreen
 import io.github.hackerinotrollerino.fulcro.ui.Segni
@@ -56,6 +59,9 @@ private enum class Tab(val label: String, val icon: ImageVector, val full: Image
     ANDAMENTI("Andamenti", Segni.Andamenti, Segni.AndamentiPieno), PROFILO("Profilo", Segni.Persona, Segni.PersonaPiena),
 }
 
+/** La pagina della salute, aperta come una scheda. */
+private const val SALUTE = "salute"
+
 class MainActivity : ComponentActivity() {
     private val stage = lazy(LazyThreadSafetyMode.NONE) { Stage(this) }
     private val model: AppModel by viewModels()
@@ -63,7 +69,20 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) startFrom(intent)
         setContent { CompositionLocalProvider(LocalStage provides stage) { FulcroTheme { Surface(color = MaterialTheme.colorScheme.surfaceContainer) { Root(model) } } } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        startFrom(intent)
+    }
+
+    /** Il tasto "Inizia" di una notifica porta con sé i minuti. */
+    private fun startFrom(intent: Intent) {
+        // Riaprendo l'app dalle recenti torna lo stesso intento: la sessione non deve ripartire.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        intent.getIntExtra(Nudges.MINUTES, 0).takeIf { it in 5..90 }?.let(model::startNow)
     }
 
     override fun onStart() {
@@ -100,6 +119,7 @@ private fun Root(model: AppModel) {
         places.removeState(Tab.OGGI)
         if (result.isNotEmpty()) model.update { it.copy(test = result, testDate = model.today) }
     }
+    if (open.lastOrNull() == SALUTE) { BackHandler { open = open.dropLast(1) }; return HealthScreen(model.data, model.today) { open = open.dropLast(1) } }
     BackHandler(open.isNotEmpty() || tab != Tab.OGGI) { if (open.isNotEmpty()) open = open.dropLast(1) else tab = Tab.OGGI }
     open.lastOrNull()?.let(Catalog::find)?.let { e -> return places.SaveableStateProvider("scheda${open.size}${e.id}") { ExerciseDetail(e, model, { open = open + it.id }) { open = open.dropLast(1) } } }
     UprightOnly()
@@ -115,7 +135,7 @@ private fun Root(model: AppModel) {
             places.SaveableStateProvider(tab) {
                 Box(Modifier.arrive(tab)) {
                     when (tab) {
-                        Tab.OGGI -> TodayScreen(model, padding, start) { testing = true }
+                        Tab.OGGI -> TodayScreen(model, padding, start, { open = listOf(SALUTE) }) { testing = true }
                         Tab.ESERCIZI -> ExerciseList(padding, start)
                         Tab.ANDAMENTI -> TrendsScreen(model.data, model.today, padding, start)
                         Tab.PROFILO -> ProfileScreen(model, padding) { testing = true }

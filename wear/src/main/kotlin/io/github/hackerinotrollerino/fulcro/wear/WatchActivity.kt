@@ -13,6 +13,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -58,6 +61,7 @@ import io.github.hackerinotrollerino.fulcro.core.Command
 import io.github.hackerinotrollerino.fulcro.core.Phase
 import io.github.hackerinotrollerino.fulcro.updates.UpdateState
 import io.github.hackerinotrollerino.fulcro.updates.Updater
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -79,7 +83,7 @@ class WatchActivity : ComponentActivity() {
             // I colori del quadrante scelto, come nelle app dei Pixel Watch.
             MaterialTheme(dynamicColorScheme(this) ?: ColorScheme()) {
                 val s by HeartService.state.collectAsStateWithLifecycle()
-                AppScaffold(timeText = { if (s.view?.totalMs == null) TimeText() }) { Watch(denied) { request() } }
+                AppScaffold(timeText = { if (s.view?.totalMs == null && s.view?.score == null) TimeText() }) { Watch(denied) { request() } }
             }
         }
         if (savedInstanceState == null) open(intent)
@@ -126,6 +130,7 @@ private fun Watch(denied: Boolean, onStart: () -> Unit) {
     val bpm = s.bpm?.takeIf { now - s.bpmAt < 15_000 }
     val view = s.view
     val stop = s.alarm || s.symptom || view?.phase == Phase.FERMO
+    if (!stop) view?.score?.let { return Reward(view.title, it, view.detail) }
     val alone = view != null && now - s.viewAt > 15_000
     val left = view?.remainingMs?.let { (it - (now - s.viewAt)).coerceAtLeast(0) }
     val detail = when {
@@ -161,6 +166,21 @@ private fun Watch(denied: Boolean, onStart: () -> Unit) {
         if (action != null) EdgeButton({ if (s.symptom) HeartService.closeSymptom() else HeartService.send(Command.AVANTI) }, Modifier.align(Alignment.BottomCenter), buttonSize = EdgeButtonSize.Small,
             colors = if (stop) ButtonDefaults.buttonColors(colors.error, colors.onError) else if (view?.phase == Phase.SERIE) ButtonDefaults.filledTonalButtonColors() else ButtonDefaults.buttonColors()) {
             Text(action, style = MaterialTheme.typography.titleMedium)
+        }
+    }
+}
+
+/** Fine sessione: la salute sale davanti agli occhi, poi l'orologio torna al quadrante. */
+@Composable
+private fun Reward(title: String, score: Int, detail: String) {
+    val shown = remember { Animatable(0f) }
+    LaunchedEffect(score) { shown.animateTo(score.toFloat(), tween(1400)) }
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).semantics(mergeDescendants = true) { }, Alignment.Center) {
+        CircularProgressIndicator({ shown.value / 100f }, Modifier.fillMaxSize().padding(3.dp), startAngle = 270f, endAngle = 270f, strokeWidth = 12.dp)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text("${shown.value.roundToInt()}", fontSize = 64.sp, lineHeight = 66.sp, fontWeight = FontWeight.Bold)
+            Text(detail, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
         }
     }
 }

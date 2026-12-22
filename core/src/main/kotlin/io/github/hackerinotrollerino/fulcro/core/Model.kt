@@ -91,9 +91,9 @@ enum class Symptom(val label: String, val serious: Boolean) {
     GAMBE_GONFIE("Gambe gonfie", true), NAUSEA("Nausea o vomito", false), SFINIMENTO("Sfinimento", false),
 }
 
-/** [cleared] diventa vero quando l'utente conferma di aver chiarito il sintomo. */
+/** [cleared] diventa vero quando l'utente conferma di aver chiarito il sintomo, il giorno [clearedOn]. */
 @Serializable
-data class SymptomRecord(val date: LocalDate, val symptom: Symptom, val cleared: Boolean = false)
+data class SymptomRecord(val date: LocalDate, val symptom: Symptom, val cleared: Boolean = false, val clearedOn: LocalDate? = null)
 
 @Serializable
 data class DayHealth(

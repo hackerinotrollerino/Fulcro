@@ -321,13 +321,12 @@ private fun Summary(model: AppModel, r: SessionRunner, s: SessionState) {
     val heart = model.data.sessions.lastOrNull()?.takeIf { it.startedAt == r.startedAt }?.heart.orEmpty()
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer).statusBarsPadding().navigationBarsPadding()) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(Margine).arrive(Unit), Arrangement.spacedBy(20.dp)) {
-            Row(Modifier.padding(horizontal = 8.dp, vertical = 12.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically) {
-                val empty = r.records.isEmpty()
-                Box(Modifier.size(96.dp).clip(MaterialShapes.Cookie9Sided.toShape()).background(if (empty) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.primary), Alignment.Center) {
-                    Icon(if (empty) Segni.Chiudi else Segni.Fatto, null, Modifier.size(52.dp), tint = if (empty) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onPrimary)
+            if (r.records.isEmpty()) Row(Modifier.padding(horizontal = 8.dp, vertical = 12.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically) {
+                Box(Modifier.size(96.dp).clip(MaterialShapes.Cookie9Sided.toShape()).background(MaterialTheme.colorScheme.surfaceContainerHighest), Alignment.Center) {
+                    Icon(Segni.Chiudi, null, Modifier.size(52.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Text(if (empty) "Sessione chiusa" else "Fatto!", Modifier.semantics { heading() }, style = MaterialTheme.typography.displaySmallEmphasized)
-            }
+                Text("Sessione chiusa", Modifier.semantics { heading() }, style = MaterialTheme.typography.displaySmallEmphasized)
+            } else Reward(model.data, model.today, r.startedAt, r.records.size)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Figure("$minutes", if (minutes == 1) "minuto" else "minuti", Tint.ONE, Modifier.weight(1f))
                 Figure("${r.records.size}", "serie", Tint.TWO, Modifier.weight(1f))

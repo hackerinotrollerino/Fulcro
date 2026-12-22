@@ -9,6 +9,8 @@ App Android personale per allenarsi in casa, a corpo libero o con oggetti comuni
 - Voce guida: esercizio, cambio lato e ultimi secondi, senza guardare lo schermo
 - Battito dal vivo dall'orologio, collegato a ogni serie, con avviso al polso oltre un limite facoltativo
 - Andamenti: aree che hanno più bisogno, esercizi più faticosi, recupero del battito
+- Salute da 0 a 100: sale ogni giorno in cui ti alleni, scende poco alla volta quando salti, si ferma se non stai bene. Con traguardi e settimane di fila
+- Promemoria all'ora in cui ti alleni di solito, mai se la sessione è già fatta
 - Aggiornamenti automatici dalle release di questo repository
 
 I dati di allenamento e di salute restano sui dispositivi dell'utente.
