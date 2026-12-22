@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Fulcro"
-include(":core", ":updates", ":app")
+include(":core", ":updates", ":app", ":wear")
