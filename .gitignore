@@ -1,0 +1,17 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+.idea/
+*.iml
+# Firma e segreti: mai nel repository
+*.jks
+*.keystore
+keystore.properties
+# Dati personali esportati dall'app
+/export/
+*.db
+# Blender
+*.blend1
+__pycache__/
+.claude/
