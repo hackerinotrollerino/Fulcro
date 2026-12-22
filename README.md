@@ -2,13 +2,14 @@
 
 App Android personale per allenarsi in casa, a corpo libero o con oggetti comuni, con compagna per Pixel Watch.
 
-- 25 esercizi con dimostrazione 3D realistica, ruotabile, con i muscoli al lavoro in evidenza
+- 39 esercizi, dalle flessioni ai burpee, con dimostrazione 3D realistica, ruotabile, con i muscoli al lavoro in evidenza
+- Test iniziale che decide il livello di partenza, poi varianti sempre più impegnative
 - Sessione del giorno scelta in base a tempo, recupero, sonno e punti deboli
-- Battito dal vivo dall'orologio, collegato a ogni serie, con allarme al polso oltre il limite inserito dall'utente
+- Voce guida: esercizio, cambio lato e ultimi secondi, senza guardare lo schermo
+- Battito dal vivo dall'orologio, collegato a ogni serie, con avviso al polso oltre un limite facoltativo
 - Andamenti: aree che hanno più bisogno, esercizi più faticosi, recupero del battito
 - Aggiornamenti automatici dalle release di questo repository
 
-I limiti di sforzo li inserisce l'utente su indicazione del proprio medico: l'app non li stima con formule per età.
 I dati di allenamento e di salute restano sui dispositivi dell'utente.
 
 **Fulcro non è un dispositivo medico e non sostituisce il parere di un medico.**

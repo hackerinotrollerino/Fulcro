@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from clips import CLIPS  # noqa: E402
 import props  # noqa: E402
 from props import PROPS  # noqa: E402
-from solver import Rig, mix  # noqa: E402
+from solver import Rig, flow, mix  # noqa: E402
 
 FPS = 15
 
@@ -83,7 +83,8 @@ def bake(solver, name, c):
         t = f / FPS
         i = max(k for k in range(len(keys) - 1) if keys[k][0] <= t + 1e-6)
         (t0, a), (t1, b) = keys[i], keys[i + 1]
-        X, info = solver.solve(mix(a, b, min(1.0, (t - t0) / (t1 - t0)), c["space"], sh), c["space"])
+        p = flow(keys, t) if c["flow"] else mix(a, b, min(1.0, (t - t0) / (t1 - t0)), c["space"], sh)
+        X, info = solver.solve(p, c["space"])
         X.update(props_at(c, solver, X))
         track.append({b: X[b] @ solver.head[b] for b in TRACKED})
         for k, v in info.items():

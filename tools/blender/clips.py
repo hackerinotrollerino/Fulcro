@@ -1,4 +1,4 @@
-"""I 25 movimenti. Ogni clip: durata, spazio delle mani, oggetti in scena, pose chiave (secondi, posa)."""
+"""I movimenti. Ogni clip: durata, spazio delle mani, oggetti in scena, pose chiave (secondi, posa)."""
 import math
 
 CLIPS = {}
@@ -48,8 +48,8 @@ HIPS = dict(H=(0.225, 0.0, 1.065), E=(1, 0.6, 0), F=(-0.30, -0.95, -0.12), W=(-1
 CHAIR = ("sedia", (0, 0.03, 0), 0)
 
 
-def clip(name, seconds, keys, hands="chest", props=(), band=None, view=35, left=None, right=None):
-    CLIPS[name] = dict(seconds=seconds, keys=keys, space={"l": left or hands, "r": right or hands}, props=props, band=band, view=view)
+def clip(name, seconds, keys, hands="chest", props=(), band=None, view=35, left=None, right=None, flow=False):
+    CLIPS[name] = dict(seconds=seconds, keys=keys, space={"l": left or hands, "r": right or hands}, props=props, band=band, view=view, flow=flow)
 
 
 # ---- Respiro e postura
@@ -231,3 +231,107 @@ def back(p):
 
 
 clip("passo_laterale", 3.2, [(0, g), (0.4, s1), (0.8, s2), (1.2, s3), (1.6, s4), (2.0, back(s1)), (2.4, back(s2)), (2.8, back(s3)), (3.2, g)], view=15)
+
+
+# ---- Flessioni e plank: punte a terra, corpo dritto come un'asse
+MAT = ("tappetino", (0, 0.36, 0), 0)
+HANDS = -0.19  # polsi sotto le spalle
+
+
+def toes(angle, foot=66, y=1.25):
+    """Corpo in linea dalle caviglie alla testa, inclinato di [angle] gradi dalla verticale."""
+    A = heel(0.10, y, foot)
+    return pose(STAND, P=lean(A[1], A[2], angle, 0.882), PR=(angle, 0, 0), N=(-6, 0, 0), A=A, K=(0, -0.3, -1), R=(foot, 0, 0), V=foot, G=0)
+
+
+def push(angle, x, elbow):
+    return pose(toes(angle), H=(x, HANDS, 0.035), E=elbow, F=(0, -1, 0), W=(0, 0, -1))
+
+
+WIDE, NARROW = (0.75, 1, 0), (0.25, 1, 0)
+clip("piegamenti", 3.6, [(0, push(73.5, 0.25, WIDE)), (1.7, push(86, 0.25, WIDE)), (1.9, push(86, 0.25, WIDE)), (3.6, push(73.5, 0.25, WIDE))], "world", [MAT], view=70)
+clip("piegamenti_stretti", 3.8, [(0, push(73.5, 0.15, NARROW)), (1.8, push(86, 0.15, NARROW)), (2.0, push(86, 0.15, NARROW)), (3.8, push(73.5, 0.15, NARROW))],
+     "world", [MAT], view=60)
+
+a = pose(toes(83.4), H=(0.16, -0.49, 0.045), E=(0.15, 0.3, -1), F=(0, -1, 0), W=(0, 0, -1), G=0.1)
+b = pose(a, B=0.012)
+clip("plank", 6, [(0, a), (1.5, b), (3, a), (4.5, b), (6, a)], "world", [MAT], view=72)
+
+a = pose(STAND, P=(0, 0, 0.349), PR=(0, -72.7, 0), N=(0, 4, 0), Al=(0.835, 0, 0.140), Ar=(0.835, 0, 0.052), K=(0, -1, 0), Rl=(0, -73, 0), Rr=(0, -80, 0),
+         Hl=(0.225, 0.0, 1.065), El=(1, 0.6, 0), Fl=(-0.30, -0.95, -0.12), Wl=(-1, 0.3, 0),
+         Hr=(-0.507, -0.25, 0.045), Er=(0, 0.6, -1), Fr=(0, -1, 0), Wr=(0, 0, -1), G=0.1)
+b = pose(a, B=0.012)
+clip("plank_laterale", 6, [(0, a), (1.5, b), (3, a), (4.5, b), (6, a)], left="pelvis", right="world", props=[("tappetino", (0.12, -0.05, 0), 90)], view=12)
+
+# ---- Addominali
+TEMPLE = dict(H=(0.135, 0.045, 1.625), E=(1, -0.30, 0.0), F=(-1, 0.22, 0.10), W=(0, -1, 0), G=0.12)
+a = pose(SUPINE, **TEMPLE)
+b = pose(a, L=(4, 0, 0), T=(27, 0, 0), N=(12, 0, 0), D=(4, 0, 0), H=(0.135, 0.010, 1.620))
+clip("crunch", 3.6, [(0, a), (1.5, b), (1.9, b), (3.6, a)], props=[("tappetino", (0, 0.05, 0), 0)], view=75)
+
+
+def lying(angle, y=0.0, reach=0.880):
+    """Gambe quasi tese da sdraiati: 0 gradi parallele a terra, 90 verso il soffitto."""
+    s, c = math.sin(math.radians(angle)), math.cos(math.radians(angle))
+    return dict(A=(0.09, y - reach * c, 0.105 + reach * s), K=(0, 0.6 * s + 0.05, 1), R=(-(72 + angle), 0, 0))
+
+
+base = pose(SUPINE, H=(0.30, 0.03, 0.045), F=(0, -1, 0), W=(0, 0, -1), E=(1, 0.3, 0.3))
+keys = [(0, 7), (0.8, 30), (1.5, 60), (2.1, 84), (2.3, 84), (3.0, 60), (3.8, 30), (4.8, 7)]
+clip("sollevamento_gambe", 4.8, [(t, pose(base, **lying(g))) for t, g in keys], "world", [("tappetino", (0, 0.05, 0), 0)], view=70, flow=True)
+
+a = pose(SUPINE, L=(4, 0, 0), T=(24, 0, 0), N=(12, 0, 0), D=(4, 0, 0), **dict(TEMPLE, H=(0.135, 0.010, 1.620)))
+legs = lying(14)
+l = pose(a, L=(4, 0, -6), T=(24, 0, -24), Al=(0.10, -0.36, 0.46), Kl=(0, 0.6, 1), Rl=(-96, 0, 0), Ar=m(legs["A"]), Kr=legs["K"], Rr=legs["R"])
+clip("crunch_bicicletta", 4, [(0, l), (0.35, l), (2, swap(l)), (2.35, swap(l)), (4, l)], props=[("tappetino", (0, 0.05, 0), 0)], view=55)
+
+# ---- Schiena: pancia a terra
+a = pose(STAND, P=(0, 0, 0.140), PR=(85.5, 0, 0), N=(-8, 0, 0), H=(0.20, -0.96, 0.05), E=(1, 0.2, 0.2), F=(0, -1, 0), W=(-0.2, 0, -1), G=0,
+         A=(0.10, 0.892, 0.085), K=(0, 0, -1), R=(172, 0, 0))
+b = pose(a, P=(0, 0, 0.156), L=(-16, 0, 0), T=(-14, 0, 0), N=(-8, 0, 0), H=(0.21, -0.90, 0.32), A=(0.11, 0.884, 0.245))
+clip("superman", 5, [(0, a), (1.6, b), (3.0, b), (5, a)], "world", [("tappetino", (0, -0.05, 0), 0)], view=72)
+
+# ---- Sedia
+a = pose(STAND, P=(0, -0.37, 0.53), PR=(-6, 0, 0), H=(0.21, -0.19, 0.485), E=(0.15, 1, 0), F=(0, -1, -0.4), W=(0, 0, -1), G=0.12, A=(0.12, -0.80, 0.074), K=(0.05, -1, 0.6))
+b = pose(a, P=(0, -0.385, 0.355), PR=(-2, 0, 0))
+clip("dip_sedia", 4, [(0, a), (1.8, b), (2.0, b), (4, a)], "world", [CHAIR], view=60)
+
+a = pose(SEATED, P=(0, -0.02, 0.50), A=(0.13, -0.47, 0.074), K=(0.05, -1, 0.3), T=(2, 0, 0), H=(0.15, -0.31, 0.605))
+b = pose(a, B=0.014)
+clip("sedia_muro", 6, [(0, a), (1.5, b), (3, a), (4.5, b), (6, a)], "world", [("muro", (0, 0.105, 0), 0)], view=50)
+
+# ---- Fiato: gesti continui
+top = push(73.5, 0.22, WIDE)
+l = pose(top, Al=(0.11, 0.43, 0.165), Kl=(0.12, -1, -0.5), Rl=(64, 0, 0), Vl=40)
+mid = pose(top, P=(0, top["P"][1], top["P"][2] + 0.06), PR=(78, 0, 0), A=(0.11, 0.80, 0.31), K=(0.1, -1, -0.9), R=(58, 0, 0), V=5)
+clip("mountain_climber", 1.5, [(0, l), (0.12, l), (0.42, mid), (0.75, swap(l)), (0.87, swap(l)), (1.17, mid), (1.5, l)], "world", [MAT], view=68, flow=True)
+
+UP = dict(E=(0.4, 1, 0), F=(0, 0, 1), W=(-1, 0, 0))
+j0 = pose(STAND, A=(0.09, 0, 0.074), H=(0.26, -0.03, 0.915), E=(0.4, 1, 0), F=(0, -0.05, -1), W=(-1, 0, 0), G=0.1)
+j1 = pose(j0, P=(0, 0, 0.985), A=(0.21, 0, 0.150), R=(24, 0, 0), H=(0.68, -0.03, 1.36), F=(1, 0, 0), W=(0, -1, 0))
+j2 = pose(j0, P=(0, 0, 0.885), A=(0.36, 0, 0.074), R=(0, 0, 16), K=(0.35, -1, 0), H=(0.30, -0.03, 1.885), F=(-0.25, 0, 1), W=(0, -1, 0))
+clip("jumping_jack", 1.4, [(0, j0), (0.35, j1), (0.7, j2), (1.05, j1), (1.4, j0)], "chest", view=20, flow=True)
+
+low = pose(STAND, A=(0.17, 0, 0.074), R=(0, 0, 10), K=(0.32, -1, 0.3), P=(0, 0.22, 0.58), PR=(38, 0, 0), N=(-16, 0, 0),
+           H=(0.24, 0.24, 1.02), E=(0.4, 1, 0), F=(0, 0.3, -1), W=(-1, 0, 0), G=0.2)
+tall = pose(STAND, A=(0.17, 0, 0.074), R=(0, 0, 10), K=(0.22, -1, 0), G=0.2)
+off = pose(tall, P=(0, 0, 1.012), A=heel(0.17, 0, 42), R=(42, 0, 10), V=42, H=(0.30, -0.36, 1.12))
+air = pose(tall, P=(0, 0, 1.17), A=(0.17, 0.02, 0.285), R=(38, 0, 10), V=0, H=(0.31, -0.44, 1.30))
+clip("squat_salto", 3, [(0, tall), (0.9, low), (1.05, low), (1.4, off), (1.62, air), (1.84, off), (2.2, low), (3, tall)], view=55, flow=True)
+
+
+def floor(p, x=0.23):
+    return pose(p, H=(x, HANDS, 0.035), E=WIDE, F=(0, -1, 0), W=(0, 0, -1), G=0)
+
+
+FEET = 0.30
+stand = pose(STAND, P=(0, FEET, 0.945), A=(0.15, FEET, 0.074), H=(0.27, FEET - 0.05, 0.915), E=(0.35, 1, 0), G=0.1)
+squat = floor(pose(STAND, P=(0, FEET + 0.07, 0.43), PR=(80, 0, 0), N=(-26, 0, 0), A=heel(0.17, FEET, 28), R=(28, 0, 6), V=28, K=(0.45, -1, 0.1)))
+hop = floor(pose(toes(66, 60, 1.0), P=(0, 0.36, 0.485), PR=(82, 0, 0), A=(0.13, 0.80, 0.24), R=(56, 0, 0), V=20, K=(0.1, -1, -0.6)))
+down, plank = floor(toes(86)), floor(toes(73.5))
+lift = pose(stand, P=(0, FEET, 1.012), A=heel(0.15, FEET, 42), R=(42, 0, 0), V=42, H=(0.33, FEET - 0.10, 1.90), E=(0.5, 1, 0), F=(0, 0, 1), W=(-1, 0, 0))
+fly = pose(lift, P=(0, FEET, 1.14), A=(0.15, FEET + 0.02, 0.255), R=(38, 0, 0), V=0, H=(0.27, FEET - 0.03, 2.06))
+rise = pose(stand, P=(0, FEET + 0.12, 0.74), PR=(34, 0, 0), N=(-14, 0, 0), H=(0.34, FEET - 0.52, 0.86), E=(0.6, 1, 0), F=(0, -0.5, -0.8), K=(0.3, -1, 0.1))
+swing = pose(stand, P=(0, FEET, 0.93), H=(0.42, FEET - 0.46, 1.42), F=(0, -0.7, 0.7))
+clip("burpee", 6.4, [(0, stand), (0.55, rise), (1.0, squat), (1.2, squat), (1.45, hop), (1.75, plank), (2.4, down), (2.55, down), (3.2, plank), (3.5, hop), (3.8, squat),
+                     (3.95, squat), (4.3, rise), (4.6, swing), (4.8, lift), (5.0, fly), (5.2, lift), (5.5, swing), (6.4, stand)], "world", [MAT], view=62, flow=True)

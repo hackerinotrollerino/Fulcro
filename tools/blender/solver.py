@@ -164,6 +164,46 @@ class Rig:
         return out
 
 
+def flow(keys, t):
+    """Curva continua fra le pose (Hermite monotona): nei salti e nei gesti fluidi il corpo non si ferma a ogni posa.
+
+    Monotona vuol dire che non supera mai le pose chiave: un piede fermo a terra resta fermo."""
+    n = len(keys)
+    i = max(k for k in range(n - 1) if keys[k][0] <= t + 1e-6)
+    times = [k[0] for k in keys]
+    closed = keys[0][1] == keys[-1][1]
+
+    def slope(k, get):
+        """Pendenza alla posa k; se il ciclo si chiude, la prima e l'ultima posa sono la stessa."""
+        if 0 < k < n - 1:
+            h0, h1 = times[k] - times[k - 1], times[k + 1] - times[k]
+            d0, d1 = (get(k) - get(k - 1)) / h0, (get(k + 1) - get(k)) / h1
+        elif closed:
+            h0, h1 = times[-1] - times[-2], times[1] - times[0]
+            d0, d1 = (get(n - 1) - get(n - 2)) / h0, (get(1) - get(0)) / h1
+        else:
+            return 0.0
+        if d0 * d1 <= 0:
+            return 0.0
+        w0, w1 = 2 * h1 + h0, h1 + 2 * h0
+        return (w0 + w1) / (w0 / d0 + w1 / d1)
+
+    h = times[i + 1] - times[i]
+    u = min(1.0, (t - times[i]) / h)
+    out = {}
+    for k, v in keys[i][1].items():
+        if v is None:
+            out[k] = None
+            continue
+        row = []
+        for c in range(3):
+            get = lambda j: float(keys[j][1][k][c])  # noqa: E731, B023
+            a, b, sa, sb = get(i), get(i + 1), slope(i, get), slope(i + 1, get)
+            row.append((2 * u ** 3 - 3 * u * u + 1) * a + (u ** 3 - 2 * u * u + u) * h * sa + (3 * u * u - 2 * u ** 3) * b + (u ** 3 - u * u) * h * sb)
+        out[k] = Vector(row).normalized() if k in DIRS else Vector(row)
+    return out
+
+
 def mix(a, b, t, space, shoulders):
     t = 0.5 - 0.5 * math.cos(math.pi * t)
     out = {}

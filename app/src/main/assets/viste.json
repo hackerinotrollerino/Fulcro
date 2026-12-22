@@ -6,8 +6,10 @@
    0.241,
    -0.108
   ],
-  "raggio": 0.857,
-  "stanza": 0
+  "largo": 0.822,
+  "alto": 0.243,
+  "stanza": 0,
+  "posa": 3
  },
  "mento_indietro": {
   "giro": 75,
@@ -16,8 +18,10 @@
    0.698,
    0.255
   ],
-  "raggio": 0.833,
-  "stanza": 0
+  "largo": 0.458,
+  "alto": 0.696,
+  "stanza": 0,
+  "posa": 3.4
  },
  "angeli_muro": {
   "giro": 25,
@@ -26,18 +30,22 @@
    1.009,
    0.177
   ],
-  "raggio": 1.167,
-  "stanza": 0
+  "largo": 0.589,
+  "alto": 1.008,
+  "stanza": 0,
+  "posa": 3
  },
  "estensione_dorsale": {
   "giro": 75,
   "centro": [
    0.004,
-   0.697,
+   0.7,
    0.15
   ],
-  "raggio": 0.93,
-  "stanza": 0
+  "largo": 0.616,
+  "alto": 0.699,
+  "stanza": 0,
+  "posa": 3.2
  },
  "apertura_petto": {
   "giro": -30,
@@ -46,38 +54,46 @@
    0.902,
    0.156
   ],
-  "raggio": 1.024,
-  "stanza": -90
+  "largo": 0.488,
+  "alto": 0.901,
+  "stanza": -90,
+  "posa": 4
  },
  "apertura_elastico": {
   "giro": 30,
   "centro": [
    -0.001,
    0.895,
-   0.266
+   0.267
   ],
-  "raggio": 1.248,
-  "stanza": 0
+  "largo": 0.872,
+  "alto": 0.894,
+  "stanza": 0,
+  "posa": 2.0
  },
  "libro_aperto": {
   "giro": 20,
   "centro": [
    -0.162,
-   0.55,
-   -0.057
+   0.56,
+   -0.053
   ],
-  "raggio": 1.162,
-  "stanza": 0
+  "largo": 1.026,
+  "alto": 0.564,
+  "stanza": 0,
+  "posa": 3
  },
  "gatto_mucca": {
   "giro": 80,
   "centro": [
-   -0.0,
-   0.351,
-   -0.152
+   0.0,
+   0.359,
+   -0.15
   ],
-  "raggio": 0.874,
-  "stanza": 0
+  "largo": 0.798,
+  "alto": 0.369,
+  "stanza": 0,
+  "posa": 3
  },
  "flessori_anca": {
   "giro": 75,
@@ -86,48 +102,58 @@
    0.673,
    -0.043
   ],
-  "raggio": 1.02,
-  "stanza": 0
+  "largo": 0.768,
+  "alto": 0.671,
+  "stanza": 0,
+  "posa": 4
  },
  "dead_bug": {
   "giro": 70,
   "centro": [
-   0.005,
-   0.416,
-   -0.128
+   0.007,
+   0.415,
+   -0.117
   ],
-  "raggio": 1.124,
-  "stanza": 0
+  "largo": 1.096,
+  "alto": 0.419,
+  "stanza": 0,
+  "posa": 2.2
  },
  "bird_dog": {
   "giro": 75,
   "centro": [
-   0.005,
-   0.324,
-   -0.148
+   0.006,
+   0.333,
+   -0.138
   ],
-  "raggio": 1.139,
-  "stanza": 0
+  "largo": 1.117,
+  "alto": 0.343,
+  "stanza": 0,
+  "posa": 3
  },
  "plank_ginocchia": {
   "giro": 75,
   "centro": [
    -0.002,
-   0.217,
+   0.216,
    -0.201
   ],
-  "raggio": 1.042,
-  "stanza": 0
+  "largo": 1.017,
+  "alto": 0.229,
+  "stanza": 0,
+  "posa": 3
  },
  "ponte": {
   "giro": 75,
   "centro": [
    0.002,
-   0.276,
-   -0.117
+   0.277,
+   -0.119
   ],
-  "raggio": 0.888,
-  "stanza": 0
+  "largo": 0.84,
+  "alto": 0.289,
+  "stanza": 0,
+  "posa": 2.8
  },
  "alzata_sedia": {
   "giro": 60,
@@ -136,18 +162,22 @@
    0.893,
    0.477
   ],
-  "raggio": 1.11,
-  "stanza": 0
+  "largo": 0.661,
+  "alto": 0.891,
+  "stanza": 0,
+  "posa": 1.6
  },
  "polpacci": {
   "giro": 115,
   "centro": [
    0.002,
-   0.92,
+   0.919,
    0.178
   ],
-  "raggio": 1.008,
-  "stanza": 180
+  "largo": 0.409,
+  "alto": 0.921,
+  "stanza": 180,
+  "posa": 1.7
  },
  "cerniera_anca": {
   "giro": 80,
@@ -156,28 +186,34 @@
    0.893,
    0.161
   ],
-  "raggio": 1.057,
-  "stanza": 0
+  "largo": 0.568,
+  "alto": 0.891,
+  "stanza": 0,
+  "posa": 2.4
  },
  "squat": {
   "giro": 60,
   "centro": [
    0.005,
    0.893,
-   0.2
+   0.198
   ],
-  "raggio": 1.078,
-  "stanza": 0
+  "largo": 0.607,
+  "alto": 0.891,
+  "stanza": 0,
+  "posa": 2.6
  },
  "affondo_indietro": {
   "giro": 65,
   "centro": [
    0.003,
    0.893,
-   -0.236
+   -0.305
   ],
-  "raggio": 1.072,
-  "stanza": 0
+  "largo": 0.655,
+  "alto": 0.891,
+  "stanza": 0,
+  "posa": 2.1
  },
  "piegamenti_muro": {
   "giro": 115,
@@ -186,8 +222,10 @@
    0.881,
    0.232
   ],
-  "raggio": 1.024,
-  "stanza": 180
+  "largo": 0.524,
+  "alto": 0.88,
+  "stanza": 180,
+  "posa": 2.2
  },
  "piegamenti_tavolo": {
   "giro": 70,
@@ -196,8 +234,10 @@
    0.677,
    -0.039
   ],
-  "raggio": 1.093,
-  "stanza": 0
+  "largo": 0.859,
+  "alto": 0.676,
+  "stanza": 0,
+  "posa": 2.2
  },
  "piegamenti_ginocchia": {
   "giro": 70,
@@ -206,8 +246,10 @@
    0.34,
    -0.22
   ],
-  "raggio": 1.076,
-  "stanza": 0
+  "largo": 1.015,
+  "alto": 0.356,
+  "stanza": 0,
+  "posa": 2.2
  },
  "rematore_elastico": {
   "giro": 60,
@@ -216,8 +258,10 @@
    0.482,
    0.097
   ],
-  "raggio": 0.79,
-  "stanza": 0
+  "largo": 0.635,
+  "alto": 0.47,
+  "stanza": 0,
+  "posa": 2
  },
  "equilibrio": {
   "giro": -20,
@@ -226,18 +270,22 @@
    0.893,
    0.107
   ],
-  "raggio": 1.019,
-  "stanza": -90
+  "largo": 0.494,
+  "alto": 0.891,
+  "stanza": -90,
+  "posa": 3.2
  },
  "marcia": {
   "giro": 45,
   "centro": [
    0.002,
    0.893,
-   0.125
+   0.118
   ],
-  "raggio": 0.99,
-  "stanza": 0
+  "largo": 0.454,
+  "alto": 0.891,
+  "stanza": 0,
+  "posa": 1.2
  },
  "passo_laterale": {
   "giro": 15,
@@ -246,7 +294,177 @@
    0.88,
    0.129
   ],
-  "raggio": 1.022,
-  "stanza": 0
+  "largo": 0.523,
+  "alto": 0.879,
+  "stanza": 0,
+  "posa": 0.8
+ },
+ "piegamenti": {
+  "giro": 70,
+  "centro": [
+   0.005,
+   0.339,
+   -0.291
+  ],
+  "largo": 0.974,
+  "alto": 0.349,
+  "stanza": 0,
+  "posa": 1.9
+ },
+ "piegamenti_stretti": {
+  "giro": 60,
+  "centro": [
+   -0.003,
+   0.339,
+   -0.291
+  ],
+  "largo": 0.942,
+  "alto": 0.349,
+  "stanza": 0,
+  "posa": 2.0
+ },
+ "plank": {
+  "giro": 72,
+  "centro": [
+   -0.002,
+   0.201,
+   -0.256
+  ],
+  "largo": 0.973,
+  "alto": 0.214,
+  "stanza": 0,
+  "posa": 3
+ },
+ "plank_laterale": {
+  "giro": 12,
+  "centro": [
+   0.054,
+   0.404,
+   0.156
+  ],
+  "largo": 0.906,
+  "alto": 0.414,
+  "stanza": 0,
+  "posa": 3
+ },
+ "crunch": {
+  "giro": 75,
+  "centro": [
+   0.007,
+   0.279,
+   -0.108
+  ],
+  "largo": 0.836,
+  "alto": 0.28,
+  "stanza": 0,
+  "posa": 1.9
+ },
+ "sollevamento_gambe": {
+  "giro": 70,
+  "centro": [
+   0.002,
+   0.551,
+   0.071
+  ],
+  "largo": 0.992,
+  "alto": 0.564,
+  "stanza": 0,
+  "posa": 1.5
+ },
+ "crunch_bicicletta": {
+  "giro": 55,
+  "centro": [
+   0.016,
+   0.331,
+   0.109
+  ],
+  "largo": 0.957,
+  "alto": 0.336,
+  "stanza": 0,
+  "posa": 2
+ },
+ "superman": {
+  "giro": 72,
+  "centro": [
+   0.008,
+   0.289,
+   0.033
+  ],
+  "largo": 1.191,
+  "alto": 0.302,
+  "stanza": 0,
+  "posa": 3.0
+ },
+ "dip_sedia": {
+  "giro": 60,
+  "centro": [
+   -0.001,
+   0.686,
+   0.554
+  ],
+  "largo": 0.526,
+  "alto": 0.685,
+  "stanza": 0,
+  "posa": 2.0
+ },
+ "sedia_muro": {
+  "giro": 50,
+  "centro": [
+   -0.001,
+   0.668,
+   0.293
+  ],
+  "largo": 0.471,
+  "alto": 0.667,
+  "stanza": 0,
+  "posa": 3
+ },
+ "mountain_climber": {
+  "giro": 68,
+  "centro": [
+   0.003,
+   0.341,
+   -0.312
+  ],
+  "largo": 0.93,
+  "alto": 0.351,
+  "stanza": 0,
+  "posa": 0.05
+ },
+ "jumping_jack": {
+  "giro": 20,
+  "centro": [
+   0.001,
+   0.999,
+   0.009
+  ],
+  "largo": 0.89,
+  "alto": 0.998,
+  "stanza": 0,
+  "posa": 0.7
+ },
+ "squat_salto": {
+  "giro": 55,
+  "centro": [
+   0.003,
+   0.993,
+   0.013
+  ],
+  "largo": 0.664,
+  "alto": 1.014,
+  "stanza": 0,
+  "posa": 1.62
+ },
+ "burpee": {
+  "giro": 62,
+  "centro": [
+   -0.0,
+   1.104,
+   -0.291
+  ],
+  "largo": 1.003,
+  "alto": 1.123,
+  "stanza": 0,
+  "posa": 5.0
  }
 }

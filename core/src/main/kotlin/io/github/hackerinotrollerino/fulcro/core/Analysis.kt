@@ -11,14 +11,29 @@ data class ExerciseStats(
 data class AreaNeed(val area: Area, val score: Double, val reasons: List<String>)
 
 object Analysis {
+    /** Serie in una settimana oltre le quali un muscolo ha lavorato bene. */
+    private const val SERIE_PIENE = 10.0
+
+    /** Quanto ha lavorato ogni muscolo negli ultimi 7 giorni, da 0 a 1: una serie vale metà dove il muscolo aiuta soltanto. */
+    fun muscleLoad(history: List<SetRecord>, today: LocalDate): Map<Muscle, Double> {
+        val load = mutableMapOf<Muscle, Double>()
+        for (s in history) {
+            if (s.date <= today.minusDays(7) || s.date > today || s.done == 0) continue
+            val e = Catalog.find(s.exerciseId) ?: continue
+            e.primary.forEach { load.merge(it, 1.0, Double::plus) }
+            e.secondary.forEach { load.merge(it, 0.5, Double::plus) }
+        }
+        return load.mapValues { (it.value / SERIE_PIENE).coerceAtMost(1.0) }
+    }
+
     /** Serie desiderate in 14 giorni. */
     private val target = mapOf(
-        Area.POSTURA to 14, Area.RESPIRO to 6, Area.MOBILITA to 8, Area.CORE to 8, Area.GAMBE to 10,
-        Area.SPINTA to 6, Area.TRAZIONE to 8, Area.EQUILIBRIO to 4, Area.FIATO to 6,
+        Area.SPINTA to 12, Area.CORE to 12, Area.GAMBE to 12, Area.TRAZIONE to 10, Area.FIATO to 8,
+        Area.POSTURA to 10, Area.MOBILITA to 6, Area.EQUILIBRIO to 2, Area.RESPIRO to 2,
     )
 
-    /** Fulcro mette la postura al primo posto, poi la schiena che la sostiene. */
-    val defaultPriority = mapOf(Area.POSTURA to 15, Area.TRAZIONE to 5, Area.CORE to 5)
+    /** Piccola spinta a postura e schiena, che a corpo libero si trascurano facilmente. */
+    val defaultPriority = mapOf(Area.POSTURA to 8, Area.TRAZIONE to 5)
 
     /** Fatica 0-1: media pesata dei soli dati presenti. [restingHr] serve per leggere il battito. */
     fun fatigue(sets: List<SetRecord>, restingHr: Int?): Double? {

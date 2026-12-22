@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.hackerinotrollerino.fulcro.core.AppData
+import io.github.hackerinotrollerino.fulcro.core.Coach
 import io.github.hackerinotrollerino.fulcro.core.Command
 import io.github.hackerinotrollerino.fulcro.core.Dose
 import io.github.hackerinotrollerino.fulcro.core.Feel
@@ -22,6 +23,7 @@ import io.github.hackerinotrollerino.fulcro.core.Plan
 import io.github.hackerinotrollerino.fulcro.core.SessionRunner
 import io.github.hackerinotrollerino.fulcro.core.SessionState
 import io.github.hackerinotrollerino.fulcro.core.SetRecord
+import io.github.hackerinotrollerino.fulcro.core.Step
 import io.github.hackerinotrollerino.fulcro.core.Symptom
 import io.github.hackerinotrollerino.fulcro.core.SymptomRecord
 import io.github.hackerinotrollerino.fulcro.core.WatchView
@@ -70,7 +72,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private var clock: Job? = null
     private var sent: WatchView? = null
     private var sentAt = 0L
-    private var switched = false
+    private var voice: Voice? = null
+    private var step: Step? = null
+    private var beeped = 0L
 
     fun update(change: (AppData) -> AppData) {
         val next = change(data)
@@ -102,6 +106,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         now = System.currentTimeMillis()
         runner = SessionRunner(plan, today, now).also { live = it.state }
         Updater.busy = true
+        step = null
+        beeped = 0
+        if (data.voice) voice = Voice(getApplication()).also { it.say(Coach.phase(runner!!)) }
         link.listen()
         viewModelScope.launch {
             watchName = link.find()
@@ -114,12 +121,34 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 now = System.currentTimeMillis()
                 act { it.tick(now) }
                 val r = runner ?: break
-                if (r.secondSide(now) && !switched) { switched = true; buzz(2) }
-                if (!r.secondSide(now)) switched = false
+                guide(r)
                 sync(false)
             }
         }
     }
+
+    /** Voce, segnali acustici e vibrazione dentro una serie a tempo o nel recupero. */
+    private fun guide(r: SessionRunner) {
+        val current = r.timed(now)?.step
+        if (current != step) {
+            step = current
+            current?.let(Coach::step)?.let { voice?.say(it); buzz(2) }
+        }
+        val left = if (r.state.pausedAt != null) 0 else r.remaining(now)?.let { (it + 999) / 1000 }?.takeIf { it in 1..3 } ?: 0
+        if (left != beeped) {
+            beeped = left
+            if (left > 0) voice?.beep()
+        }
+    }
+
+    /** Accende o spegne la voce, anche a sessione iniziata. */
+    fun speak(on: Boolean) {
+        update { it.copy(voice = on) }
+        if (!on) { voice?.close(); voice = null }
+        else if (runner != null && voice == null) voice = Voice(getApplication()).also { it.say("Voce attiva.") }
+    }
+
+    fun hide(hint: String) { if (hint !in data.hidden) update { it.copy(hidden = it.hidden + hint) } }
 
     /** Esegue un'azione sulla sessione e reagisce ai cambi di fase con vibrazione, salvataggio e orologio. */
     fun act(action: (SessionRunner) -> Unit) {
@@ -137,9 +166,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 Phase.RECUPERO -> buzz(2)
                 else -> Unit
             }
+            if (new.phase == Phase.SERIE) step = r.timed(now)?.step
+            voice?.say(Coach.phase(r))
             if (new.phase == Phase.FINE) finish(true)
-            sync(true)
-        }
+        } else if (new.pausedAt != null && old.pausedAt == null) voice?.quiet()
+        if (new.phase != old.phase || new.pausedAt != old.pausedAt) sync(true)
     }
 
     private fun beat(bpm: Int) = act { it.heart(System.currentTimeMillis(), bpm) }
@@ -149,7 +180,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         when (c) {
             Command.SINTOMO -> { act { it.stopSet(now) }; askSymptom = true }
             Command.AVANTI -> act {
-                when (it.state.phase) {
+                if (it.state.pausedAt != null) it.unpause(now) else when (it.state.phase) {
                     Phase.PRONTO -> it.start(now)
                     Phase.SERIE -> it.stopSet(now)
                     Phase.RECUPERO -> it.skipRest(now)
@@ -159,6 +190,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    /** Dal recupero si passa direttamente alla serie, con un tocco solo. */
+    fun startSet() = act { it.skipRest(now); it.start(now) }
 
     fun rate(feel: Feel) { act { it.rate(feel.rpe) }; saveRecords() }
     fun correct(count: Int) { act { it.correct(count) }; saveRecords() }
@@ -181,6 +215,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         sync(true)
         clock?.cancel()
         link.stop()
+        voice?.close()
+        voice = null
         runner = null
         live = null
         saved = false
@@ -203,20 +239,26 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private fun view(r: SessionRunner): WatchView {
         val s = r.state
         val reps = r.item.exercise.dose is Dose.Reps
-        val action = when (s.phase) {
+        val timed = r.timed(now)
+        val action = if (s.pausedAt != null) "Continua" else when (s.phase) {
             Phase.PRONTO -> "Inizia"
             Phase.SERIE -> if (reps) "Fatto" else "Ferma"
-            Phase.RECUPERO -> "Salta"
+            Phase.RECUPERO -> "Pronto"
             Phase.FERMO -> if (r.canResume(now)) "Riprendi" else null
             Phase.FINE -> null
         }
-        val detail = when (s.phase) {
-            Phase.FERMO -> "Siediti e respira"
-            Phase.FINE -> "Sessione finita"
-            Phase.RECUPERO -> "Recupero"
-            else -> "Serie ${s.set} di ${r.item.sets} · ${s.target}${if (reps) "" else " s"}"
+        val detail = when {
+            s.phase == Phase.FERMO -> "Siediti e respira"
+            s.phase == Phase.FINE -> "Sessione finita"
+            s.pausedAt != null -> "In pausa"
+            s.phase == Phase.RECUPERO -> "Recupero"
+            timed?.step == Step.PREPARATI -> "Mettiti in posizione"
+            timed?.step == Step.CAMBIA -> "Cambia lato"
+            else -> "Serie ${s.set} di ${r.item.sets}, ${r.item.exercise.dose.label(s.target)}"
         }
-        return WatchView(s.phase, r.item.exercise.name, detail, action, r.remaining(now), r.plan.policy.maxHeartRate)
+        // In pausa il conto è fermo: all'orologio non arriva, altrimenti lo farebbe correre da solo.
+        val left = r.remaining(now).takeIf { s.pausedAt == null }
+        return WatchView(s.phase, r.item.exercise.name, detail, action, left, r.plan.policy.maxHeartRate, left?.let { timed?.totalMs ?: s.restMs })
     }
 
     private fun buzz(times: Int, alarm: Boolean = false) {

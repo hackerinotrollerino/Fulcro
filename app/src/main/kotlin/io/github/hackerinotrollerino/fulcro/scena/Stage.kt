@@ -8,6 +8,8 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.Surface
 import android.view.TextureView
+import android.view.VelocityTracker
+import android.view.ViewConfiguration
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -26,12 +28,18 @@ import com.google.android.filament.gltfio.AssetLoader
 import com.google.android.filament.gltfio.ResourceLoader
 import com.google.android.filament.gltfio.UbershaderProvider
 import com.google.android.filament.utils.Utils
-import io.github.hackerinotrollerino.fulcro.core.Exercise
+import io.github.hackerinotrollerino.fulcro.core.Muscle
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
+import kotlin.math.IEEErem
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.sin
 import kotlin.math.tan
+
+/** Cosa mostrare: l'animazione, i muscoli tinti, e se il corpo sta fermo e gira soltanto. */
+data class Look(val clip: String, val tints: List<Pair<Muscle, Int>>, val still: Boolean = false)
 
 /** Palco 3D: mostra un esercizio in ciclo, ruotabile con un dito e ingrandibile con due. */
 @SuppressLint("ViewConstructor")
@@ -42,6 +50,13 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
     /** Vero quando la scena dell'esercizio richiesto e' davvero sullo schermo. */
     var ready by mutableStateOf(false)
         private set
+
+    /** Pixel in alto e in basso coperti da comandi: il corpo si centra nello spazio che resta. */
+    var coveredTop = 0
+    var coveredBottom = 0
+
+    /** Chiamato la prima volta che la vista viene girata con le dita. */
+    var onTurn: (() -> Unit)? = null
 
     private val engine = Engine.create()
     private val renderer = engine.createRenderer()
@@ -63,7 +78,7 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
     private var loading = true
     private var painted = false
     private var drawn = 0
-    private var wanted: Exercise? = null
+    private var wanted: Look? = null
     private val painter = Executors.newSingleThreadExecutor()
     private val asset = run {
         val bytes = context.assets.open("fulcro.glb").use { it.readBytes() }
@@ -78,16 +93,23 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
     private var clip = 0
     private var time = 0f
     private var lastFrame = 0L
-    private var framing = Framing(30f, floatArrayOf(0f, 0.9f, 0f), 1f, 0f)
+    private var framing = Framing(30f, floatArrayOf(0f, 0.9f, 0f), 0.5f, 0.9f, 0f, 0f)
     private var yaw = 30f
     private var pitch = 14f
     private var zoom = 1f
     private var lastX = 0f
     private var lastY = 0f
+    private var downX = 0f
+    private var downY = 0f
+    private var turning = false
+    /** Giro che continua dopo aver lasciato il dito, in gradi al secondo. */
+    private var spin = 0f
+    /** Vista verso cui la camera sta tornando da sola. */
+    private var goal: FloatArray? = null
 
     private val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(detector: ScaleGestureDetector): Boolean {
-            zoom = (zoom / detector.scaleFactor).coerceIn(0.45f, 1.6f)
+            zoom = (zoom / detector.scaleFactor).coerceIn(0.45f, 1.2f)
             return true
         }
     })
@@ -158,11 +180,14 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
         }
     }
 
-    fun show(exercise: Exercise) {
-        clip = clips.getValue(exercise.id)
+    fun show(look: Look) {
+        if (look == wanted) return
+        val same = wanted?.tints == look.tints
+        wanted = look
+        clip = clips.getValue(look.clip)
         time = 0f
-        framing = Views.of(context, exercise.id)
-        resetView()
+        framing = Views.of(context, look.clip)
+        startView()
         // Negli esercizi al muro ruota tutta la stanza: la luce della finestra la segue.
         val a = Math.toRadians(framing.room.toDouble())
         val (x, z) = 0.62 to -0.32
@@ -171,30 +196,53 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
             (x * cos(a) + z * sin(a)).toFloat(), -0.72f, (-x * sin(a) + z * cos(a)).toFloat(),
         )
         ambient.turn(framing.room)
-        if (wanted?.id == exercise.id) return
-        wanted = exercise
+        if (same) return
         painted = false
         drawn = 0
         ready = false
         painter.execute {
-            val images = muscles.prepare(exercise)
+            val images = muscles.prepare(look.tints)
             post {
-                if (released || wanted?.id != exercise.id) return@post
+                if (released || wanted?.tints != look.tints) return@post
                 muscles.apply(images, asset.instance.materialInstances)
                 painted = true
             }
         }
     }
 
-    fun resetView() {
-        yaw = framing.yaw
-        pitch = 14f
+    /** Ferma il movimento nell'istante più riconoscibile: serve per le miniature. */
+    fun strike() {
+        playing = false
+        time = framing.pose
+        zoom = 0.97f
+    }
+
+    private fun startView() {
+        yaw = if (wanted?.still == true) 0f else framing.yaw
+        pitch = if (wanted?.still == true) 4f else 14f
         zoom = 1f
+        spin = 0f
+        goal = null
+    }
+
+    /** Torna con un movimento morbido all'inquadratura di partenza. */
+    fun resetView() {
+        spin = 0f
+        goal = floatArrayOf(framing.yaw, 14f, 1f)
+    }
+
+    /** Mezzo giro: davanti e dietro. */
+    fun flip() {
+        spin = 0f
+        val half = Math.round(yaw / 180f) + 1
+        goal = floatArrayOf(half * 180f, 4f, 1f)
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         lastFrame = 0
+        time = 0f
+        startView()
         Choreographer.getInstance().postFrameCallback(this)
     }
 
@@ -216,7 +264,8 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
             scene.addEntities(asset.entities)
         }
         if (!painted) return
-        if (playing) time = (time + delta * speed) % animator.getAnimationDuration(clip)
+        if (playing && wanted?.still != true) time = (time + delta * speed) % animator.getAnimationDuration(clip)
+        move(delta)
         animator.applyAnimation(clip, time)
         animator.updateBoneMatrices()
         aim()
@@ -228,11 +277,35 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
         }
     }
 
+    /** Inerzia del dito e ritorno alla vista iniziale. */
+    private fun move(delta: Float) {
+        goal?.let { (y, p, z) ->
+            val k = 1 - exp(-7f * delta)
+            // Per la strada più corta, anche dopo molti giri.
+            val turn = if (wanted?.still == true) y - yaw else (y - yaw).IEEErem(360f)
+            yaw += turn * k
+            pitch += (p - pitch) * k
+            zoom += (z - zoom) * k
+            if (abs(turn) < 0.2f && abs(p - pitch) < 0.2f && abs(z - zoom) < 0.005f) goal = null
+        }
+        if (!turning && spin != 0f) {
+            yaw += spin * delta
+            spin *= exp(-4f * delta)
+            if (abs(spin) < 2f) spin = 0f
+        }
+    }
+
     private fun aim() {
         val aspect = if (height > 0) width.toFloat() / height else 1f
-        val half = tan(Math.toRadians(FOV / 2.0)).toFloat() * minOf(1f, aspect)
-        val distance = framing.radius / half * 0.98f * zoom
+        val free = if (height > 0) (height - coveredTop - coveredBottom).coerceAtLeast(height / 3).toFloat() / height else 1f
+        camera.setShift(0.0, if (height > 0) (coveredBottom - coveredTop).toDouble() / height else 0.0)
+        val half = tan(Math.toRadians(FOV / 2.0)).toFloat()
         val y = Math.toRadians(yaw.toDouble())
+        // Distanza misurata sulla vista iniziale: inclinando la camera il corpo non si allontana.
+        val p0 = Math.toRadians(if (wanted?.still == true) 4.0 else 14.0)
+        // Chi si alza di solito non è anche disteso: della larghezza conta solo una parte.
+        val tall = framing.tall * cos(p0).toFloat() + framing.wide * sin(p0).toFloat() * 0.5f
+        val distance = (maxOf(framing.wide / (half * aspect), tall * 1.08f / (half * free)) + framing.wide * 0.4f) * zoom
         val p = Math.toRadians(pitch.toDouble())
         val c = framing.center
         camera.lookAt(
@@ -242,20 +315,43 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        parent?.requestDisallowInterceptTouchEvent(true)
-        pinch.onTouchEvent(event)
-        when (event.actionMasked) {
-            MotionEvent.ACTION_MOVE -> if (event.pointerCount == 1 && !pinch.isInProgress) {
-                val scale = 0.35f / resources.displayMetrics.density
-                yaw -= (event.x - lastX) * scale * 1.4f
-                pitch = (pitch + (event.y - lastY) * scale).coerceIn(-2f, 85f)
-            }
-            MotionEvent.ACTION_UP -> performClick()
+        val still = wanted?.still == true
+        // Dentro un elenco che scorre il corpo si gira solo in orizzontale: in verticale scorre la pagina.
+        if (!still) {
+            parent?.requestDisallowInterceptTouchEvent(true)
+            pinch.onTouchEvent(event)
         }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { downX = event.x; downY = event.y; spin = 0f; goal = null; turning = !still; velocity.clear() }
+            MotionEvent.ACTION_MOVE -> if (event.pointerCount == 1 && !pinch.isInProgress) {
+                val dx = abs(event.x - downX)
+                if (!turning && dx > slop && dx > abs(event.y - downY)) { turning = true; parent?.requestDisallowInterceptTouchEvent(true) }
+                if (turning) {
+                    val scale = 0.35f / resources.displayMetrics.density
+                    yaw -= (event.x - lastX) * scale * 1.4f
+                    if (!still) pitch = (pitch + (event.y - lastY) * scale).coerceIn(-2f, 85f)
+                    if (dx > slop) onTurn?.also { onTurn = null }?.invoke()
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                if (turning && !pinch.isInProgress) {
+                    velocity.addMovement(event)
+                    velocity.computeCurrentVelocity(1000)
+                    spin = (-velocity.xVelocity * 0.49f / resources.displayMetrics.density).coerceIn(-420f, 420f)
+                }
+                turning = false
+                performClick()
+            }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> { velocity.clear(); if (event.actionMasked == MotionEvent.ACTION_CANCEL) turning = false }
+        }
+        velocity.addMovement(event)
         lastX = event.x
         lastY = event.y
         return true
     }
+
+    private val velocity = VelocityTracker.obtain()
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
 
     override fun performClick(): Boolean = super.performClick()
 
@@ -265,6 +361,7 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
         Choreographer.getInstance().removeFrameCallback(this)
         ui.detach()
         painter.shutdownNow()
+        velocity.recycle()
         files.asyncCancelLoad()
         files.destroy()
         loader.destroyAsset(asset)

@@ -394,7 +394,7 @@ def build(mh, tex):
 
 
 def studio(hdr):
-    """Luce ambientale della stanza vera, per anteprime e miniature. Restituisce la funzione che la fa ruotare con la stanza."""
+    """Luce ambientale della stanza vera, per le anteprime. Restituisce la funzione che la fa ruotare con la stanza."""
     scene = bpy.context.scene
     for e in ("BLENDER_EEVEE", "BLENDER_EEVEE_NEXT"):
         try:

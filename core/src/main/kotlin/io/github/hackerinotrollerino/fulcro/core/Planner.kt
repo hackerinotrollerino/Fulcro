@@ -14,6 +14,10 @@ data class PlannedExercise(
 sealed interface Plan {
     data class Session(val items: List<PlannedExercise>, val policy: Policy) : Plan {
         val seconds get() = items.sumOf { it.seconds }
+
+        /** Le aree della parte principale, da quella con più tempo. */
+        val focus: List<Area> get() = items.filter { it.block == Block.PRINCIPALE }.groupBy { it.exercise.area }
+            .entries.sortedByDescending { (_, l) -> l.sumOf { it.seconds } }.map { it.key }
     }
     data class Blocked(val symptom: SymptomRecord) : Plan
 }
@@ -22,8 +26,10 @@ object Planner {
     const val CAMBIO_SECONDI = 20
     const val MINUTI_MINIMI = 10
     private const val GIORNI_FORZA_SETTIMANA = 3
-    /** Prima di questi giorni di allenamento il corpo si sta ancora abituando: al massimo due serie. */
-    const val GIORNI_AVVIO = 6
+    /** Nei primi giorni i muscoli si abituano: due serie, poi tre. */
+    const val GIORNI_AVVIO = 3
+    /** Livello di partenza di chi non ha fatto il test. */
+    private const val LIVELLO_MEDIO = 50
 
     /** Giorni con almeno una serie di forza non leggera. */
     fun strengthDays(history: List<SetRecord>): Set<LocalDate> = history.filter {
@@ -31,91 +37,115 @@ object Planner {
         e != null && e.area.isStrength && e.effort > Effort.LEGGERO
     }.map { it.date }.toSet()
 
-    /** Massimo 3 giorni di forza su 7 e mai 3 di fila. */
+    /** Massimo 3 giorni di forza su 7 e mai 3 di fila: è nel recupero che i muscoli crescono. */
     fun strengthRestDue(history: List<SetRecord>, today: LocalDate): Boolean {
         val days = strengthDays(history)
         val week = days.count { it < today && it > today.minusDays(7) }
         return week >= GIORNI_FORZA_SETTIMANA || (today.minusDays(1) in days && today.minusDays(2) in days)
     }
 
-    /** Padroneggiato: ultimi due allenamenti completi, con sforzo contenuto e battito nei limiti. */
+    private fun lastDay(id: String, history: List<SetRecord>): List<SetRecord> {
+        val own = history.filter { it.exerciseId == id }
+        val day = own.maxOfOrNull { it.date }
+        return own.filter { it.date == day }
+    }
+
+    /** Padroneggiato: ultimi due allenamenti completi al massimo delle ripetizioni, senza arrivare al limite. */
     fun mastered(id: String, history: List<SetRecord>): Boolean {
         val exercise = Catalog.find(id) ?: return false
         val last = history.filter { it.exerciseId == id }.groupBy { it.date }.toSortedMap().values.toList().takeLast(2)
         return last.size == 2 && last.flatten().all {
-            it.done >= it.target && it.target >= exercise.dose.max && !it.overLimit && (it.rpe ?: 20) <= Safety.RPE_PRUDENTE + 1
+            it.done >= it.target && it.target >= exercise.dose.max && !it.overLimit && (it.rpe ?: 20) <= 13
         }
     }
 
-    /** Sale poco alla volta se è andata bene, scende subito se è stata dura. */
+    /** Troppo duro per ora: già al minimo, l'ultima volta non è riuscito o è stato durissimo. */
+    fun tooHard(exercise: Exercise, history: List<SetRecord>): Boolean =
+        lastDay(exercise.id, history).any { it.target <= exercise.dose.min && (it.done < it.target || (it.rpe ?: 0) >= 17) }
+
+    /** Una variante si apre con il livello uscito dal test o padroneggiando quella prima. */
+    fun unlocked(exercise: Exercise, history: List<SetRecord>, test: Map<Area, Int>): Boolean {
+        val easier = exercise.easier ?: return true
+        if (mastered(easier, history)) return true
+        if (tooHard(exercise, history)) return false
+        val level = test[exercise.area] ?: LIVELLO_MEDIO
+        return level >= when (exercise.effort) { Effort.LEGGERO -> 0; Effort.MODERATO -> 40; else -> 75 }
+    }
+
+    /** Sale in fretta se è stato facile, piano se è stato giusto, scende subito se è stato troppo. */
     fun nextTarget(exercise: Exercise, history: List<SetRecord>, policy: Policy): Int {
         val dose = exercise.dose
-        val own = history.filter { it.exerciseId == exercise.id }
-        val day = own.maxOfOrNull { it.date } ?: return dose.min
-        val last = own.filter { it.date == day }
+        val last = lastDay(exercise.id, history).ifEmpty { return dose.min }
         val target = last.maxOf { it.target }
         val step = if (dose is Dose.Seconds) 5 else 1
+        val rpe = last.mapNotNull { it.rpe }.takeIf { it.size == last.size }?.max()
         val next = when {
             last.any { it.overLimit || it.done < it.target || (it.rpe ?: 0) > policy.maxRpe } -> target - 2 * step
-            last.all { it.rpe != null && it.rpe <= policy.maxRpe - 1 } -> target + step
-            else -> target
+            rpe == null || rpe >= policy.maxRpe -> target
+            rpe <= 9 -> target + 3 * step
+            rpe <= 11 -> target + 2 * step
+            else -> target + step
         }
         return next.coerceIn(dose.min, dose.max)
     }
 
     fun plan(
-        today: LocalDate, minutes: Int, limits: MedicalLimits, readiness: Readiness, history: List<SetRecord>,
+        today: LocalDate, minutes: Int, limits: Limits, readiness: Readiness, history: List<SetRecord>,
         symptoms: List<SymptomRecord> = emptyList(), needs: List<AreaNeed> = Analysis.needs(history, today),
-        gear: Set<Gear> = Gear.entries.toSet(),
+        gear: Set<Gear> = Gear.entries.toSet(), test: Map<Area, Int> = emptyMap(),
     ): Plan {
         Safety.blockingSymptom(symptoms)?.let { return Plan.Blocked(it) }
-        val rest = strengthRestDue(history, today)
-        val policy = Safety.policy(limits, readiness, today).let {
-            if (rest && it.strengthAllowed) it.copy(strengthAllowed = false, notes = it.notes + "Oggi i muscoli recuperano: niente forza.") else it
+        val policy = Safety.policy(limits, readiness).let {
+            if (it.strength && strengthRestDue(history, today)) it.copy(strength = false, notes = it.notes + "Oggi i muscoli recuperano: fiato e mobilità.") else it
         }
-        val usable = Catalog.all.filter { e ->
-            Safety.allows(e, policy) && gear.containsAll(e.gear) && (e.easier == null || mastered(e.easier, history))
-        }
+        val usable = Catalog.all.filter { e -> Safety.allows(e, policy) && gear.containsAll(e.gear) && unlocked(e, history, test) }
+        // Chi fa le flessioni a terra non torna a quelle al muro.
+        val surpassed = usable.flatMap { e -> generateSequence(e.easier) { Catalog.get(it).easier } }.toSet()
         val lastDone = history.groupBy { it.exerciseId }.mapValues { (_, s) -> s.maxOf { it.date } }
         val byNeed = needs.associateBy { it.area }
         val used = mutableSetOf<String>()
 
-        /** Preferisce la variante più avanzata sbloccata, poi quella che manca da più tempo. */
-        fun pick(area: Area): Exercise? = usable.filter { it.area == area && it.id !in used }
-            .sortedWith(compareByDescending<Exercise> { it.easier != null }.thenBy { lastDone[it.id] ?: LocalDate.MIN }.thenBy { it.id })
-            .firstOrNull()
+        /** Quello che manca da più tempo, a parità il più impegnativo: così gli esercizi ruotano. */
+        fun pick(area: Area): Exercise? = usable.filter { it.area == area && it.id !in used && it.id !in surpassed }
+            .sortedWith(compareBy<Exercise> { lastDone[it.id] ?: LocalDate.MIN }.thenByDescending { it.effort }).firstOrNull()
 
         fun make(e: Exercise, block: Block, sets: Int, why: String): PlannedExercise {
             used += e.id
-            val pause = when (e.effort) { Effort.LEGGERO -> 20; Effort.MODERATO -> 60; Effort.IMPEGNATIVO -> 90 }
+            val pause = when (e.effort) { Effort.LEGGERO -> 20; Effort.MODERATO -> 45; Effort.IMPEGNATIVO -> 75; Effort.INTENSO -> 90 }
             return PlannedExercise(e, block, sets, nextTarget(e, history, policy), pause, why)
         }
 
         val seasoned = history.distinctBy { it.date }.size >= GIORNI_AVVIO
         val budget = maxOf(minutes, MINUTI_MINIMI) * 60
-        val warm = listOf(
-            make(Catalog.get("respirazione"), Block.RISCALDAMENTO, 1, "Prepara il respiro"),
-            make(Catalog.get("gatto_mucca"), Block.RISCALDAMENTO, 1, "Scioglie la schiena"),
-        )
+        val warm = buildList {
+            add(PlannedExercise(Catalog.get("marcia"), Block.RISCALDAMENTO, 1, 40, 10, "Scalda le gambe e il fiato").also { used += it.exercise.id })
+            if (minutes >= 15) add(make(Catalog.get("gatto_mucca"), Block.RISCALDAMENTO, 1, "Scioglie la schiena"))
+        }
         // Il defaticamento si prenota prima della parte principale: non salta mai.
-        val cool = listOf(make(Catalog.get("apertura_petto"), Block.DEFATICAMENTO, 1, "Riapre il petto e abbassa il battito"))
+        val cool = buildList {
+            add(make(Catalog.get("apertura_petto"), Block.DEFATICAMENTO, 1, "Allunga il petto dopo il lavoro"))
+            if (minutes >= 35) add(make(Catalog.get("respirazione"), Block.DEFATICAMENTO, 1, "Riporta giù il battito"))
+        }
         var left = budget - (warm + cool).sumOf { it.seconds }
 
         val posture = mutableListOf<PlannedExercise>()
-        val postureCount = if (minutes < 20) 1 else if (minutes < 35) 2 else 3
-        repeat(postureCount) {
+        repeat(if (minutes < 35) 1 else 2) {
             val e = pick(Area.POSTURA) ?: return@repeat
-            val item = make(e, Block.POSTURA, if (minutes < 20) 1 else 2, "La postura c'è in ogni sessione")
+            val item = make(e, Block.POSTURA, if (minutes < 20) 1 else 2, "Schiena dritta, un po' ogni volta")
             if (item.seconds <= left || posture.isEmpty()) { posture += item; left -= item.seconds } else used -= e.id
         }
 
         val main = mutableListOf<PlannedExercise>()
-        val order = needs.map { it.area }.filter { it != Area.POSTURA && it != Area.RESPIRO }
-        var progress = true
+        val byWeakness = needs.map { it.area }
+        val strength = byWeakness.filter { it.isStrength }
+        val rest = byWeakness.filter { it == Area.MOBILITA || it == Area.EQUILIBRIO }
+        // Nei giorni di forza ogni giro tocca tutto il corpo; negli altri comandano fiato e mobilità.
+        val order = if (policy.strength) strength + Area.FIATO else listOf(Area.FIATO) + rest + strength
         val most = maxOf(3, minutes / 5) // Pochi esercizi fatti bene: cambiare posizione di continuo stanca e basta.
+        var progress = true
         while (progress) {
             progress = false
-            for (area in order) {
+            for (area in if (main.isEmpty()) order else (order + rest).distinct()) {
                 if (main.size >= most) break
                 val e = pick(area) ?: continue
                 val why = byNeed[area]?.reasons?.firstOrNull() ?: area.label
@@ -125,7 +155,8 @@ object Planner {
                 main += item; left -= item.seconds; progress = true
             }
         }
-        // Prima ciò che alza di più il battito, poi a scendere.
-        return Plan.Session(warm + posture + main.sortedByDescending { it.exercise.effort } + cool, policy)
+        // Prima la forza, a muscoli freschi, poi il fiato, poi il resto.
+        val turn = { a: Area -> if (a.isStrength) 0 else if (a == Area.FIATO) 1 else 2 }
+        return Plan.Session(warm + posture + main.sortedWith(compareBy<PlannedExercise> { turn(it.exercise.area) }.thenByDescending { it.exercise.effort }) + cool, policy)
     }
 }

@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
+import androidx.core.graphics.ColorUtils
 import com.google.android.filament.Engine
 import com.google.android.filament.MaterialInstance
 import com.google.android.filament.Texture
@@ -30,14 +31,13 @@ class Muscles(private val context: Context, private val engine: Engine) {
             .sampler(Texture.Sampler.SAMPLER_2D).usage(Texture.Usage.DEFAULT or Texture.Usage.GEN_MIPMAPPABLE).build(engine)
     }
 
-    /** Prepara le immagini nell'ordine di [skins]: lento, va chiamato fuori dal thread principale. */
-    fun prepare(exercise: Exercise): List<Bitmap> {
+    /** Prepara le immagini nell'ordine di [skins], tingendo i muscoli uno dopo l'altro: lento, va chiamato fuori dal thread principale. */
+    fun prepare(tints: List<Pair<Muscle, Int>>): List<Bitmap> {
         val options = BitmapFactory.Options().apply { inMutable = true }
         return skins.map { skin ->
             val image = context.assets.open("tinte/${skin.image}.jpg").use { checkNotNull(BitmapFactory.decodeStream(it, null, options)) }
             val canvas = Canvas(image)
-            for (m in exercise.secondary) dye(canvas, skin.atlas, m, SECONDARY)
-            for (m in exercise.primary) dye(canvas, skin.atlas, m, PRIMARY)
+            for ((muscle, tint) in tints) dye(canvas, skin.atlas, muscle, tint)
             image
         }
     }
@@ -68,11 +68,18 @@ class Muscles(private val context: Context, private val engine: Engine) {
 
     fun destroy() = textures.values.forEach(engine::destroyTexture)
 
-    private companion object {
-        const val SIZE = 2048
+    companion object {
+        private const val SIZE = 2048
 
         // Gli stessi colori di tools/blender/meta.py.
-        val PRIMARY = Color.argb(0.88f, 0.91f, 0.36f, 0.09f)
-        val SECONDARY = Color.argb(0.72f, 0.94f, 0.66f, 0.34f)
+        private val PRIMARY = Color.argb(0.88f, 0.91f, 0.36f, 0.09f)
+        private val SECONDARY = Color.argb(0.72f, 0.94f, 0.66f, 0.34f)
+
+        /** I muscoli principali coprono quelli che aiutano. */
+        fun of(exercise: Exercise): List<Pair<Muscle, Int>> = exercise.secondary.map { it to SECONDARY } + exercise.primary.map { it to PRIMARY }
+
+        /** Dal giallo appena visibile all'arancio pieno, secondo quanto ha lavorato ogni muscolo. */
+        fun of(load: Map<Muscle, Double>): List<Pair<Muscle, Int>> =
+            load.toList().sortedBy { it.second }.map { (m, v) -> m to ColorUtils.blendARGB(Color.argb(0.5f, 0.97f, 0.78f, 0.42f), Color.argb(0.92f, 0.91f, 0.33f, 0.07f), v.toFloat()) }
     }
 }

@@ -13,10 +13,10 @@ enum class Muscle(val label: String) {
     QUADRICIPITI("Quadricipiti"), FEMORALI("Femorali"), POLPACCI("Polpacci"),
 }
 
-enum class Area(val label: String) {
-    POSTURA("Postura"), RESPIRO("Respirazione"), MOBILITA("Mobilità"), CORE("Addome e zona lombare"),
-    GAMBE("Gambe e glutei"), SPINTA("Petto e spalle"), TRAZIONE("Schiena"),
-    EQUILIBRIO("Equilibrio"), FIATO("Resistenza");
+/** [short] serve dentro una frase: "Petto, addominali e gambe". */
+enum class Area(val label: String, val short: String) {
+    SPINTA("Petto e braccia", "petto"), CORE("Addominali", "addominali"), GAMBE("Gambe e glutei", "gambe"), TRAZIONE("Schiena", "schiena"), FIATO("Fiato", "fiato"),
+    POSTURA("Postura", "postura"), MOBILITA("Mobilità", "mobilità"), EQUILIBRIO("Equilibrio", "equilibrio"), RESPIRO("Respirazione", "respiro");
 
     /** Aree in cui un esercizio almeno moderato conta come allenamento di forza. */
     val isStrength get() = this == CORE || this == GAMBE || this == SPINTA || this == TRAZIONE
@@ -26,7 +26,7 @@ enum class Gear(val label: String) {
     TAPPETINO("Tappetino"), SEDIA("Sedia stabile"), TAVOLO("Tavolo robusto"), MURO("Muro"), ELASTICO("Elastico"),
 }
 
-enum class Effort { LEGGERO, MODERATO, IMPEGNATIVO }
+enum class Effort(val label: String) { LEGGERO("Leggero"), MODERATO("Moderato"), IMPEGNATIVO("Impegnativo"), INTENSO("Intenso") }
 
 sealed interface Dose {
     val perSide: Boolean
@@ -46,6 +46,10 @@ sealed interface Dose {
     ) : Dose {
         override fun seconds(target: Int) = target * if (perSide) 2 else 1
     }
+
+    /** "12", "40 s per lato"; con [long] "12 ripetizioni", "40 secondi per lato". */
+    fun label(target: Int, long: Boolean = false): String =
+        "$target" + (if (this is Seconds) (if (long) " secondi" else " s") else if (long) " ripetizioni" else "") + if (perSide) " per lato" else ""
 }
 
 data class Exercise(
@@ -62,8 +66,6 @@ data class Exercise(
     val mistakes: List<String>,
     /** Variante da padroneggiare prima di questa. */
     val easier: String? = null,
-    /** Contrazione mantenuta contro resistenza: alza la pressione più del lavoro in movimento. */
-    val static: Boolean = false,
 )
 
 /** Una serie eseguita. I valori del battito mancano se l'orologio non c'era. */
@@ -82,13 +84,14 @@ data class SetRecord(
     val overLimit: Boolean = false,
 )
 
-enum class Symptom(val label: String) {
-    DOLORE_PETTO("Dolore o pressione al petto"), AFFANNO("Affanno insolito"),
-    CAPOGIRO("Capogiro o sensazione di svenire"), PALPITAZIONI("Palpitazioni"),
-    NAUSEA("Nausea o vomito"), GAMBE_GONFIE("Gambe gonfie"), SFINIMENTO("Sfinimento il giorno dopo"),
+/** Quelli [serious] fermano gli allenamenti finché non sono chiariti, gli altri alleggeriscono il giorno dopo. */
+enum class Symptom(val label: String, val serious: Boolean) {
+    DOLORE_PETTO("Dolore o pressione al petto", true), AFFANNO("Affanno insolito", true),
+    CAPOGIRO("Capogiro o sensazione di svenire", true), PALPITAZIONI("Palpitazioni", true),
+    GAMBE_GONFIE("Gambe gonfie", true), NAUSEA("Nausea o vomito", false), SFINIMENTO("Sfinimento", false),
 }
 
-/** [cleared] diventa vero solo quando l'utente conferma di averne parlato con il medico. */
+/** [cleared] diventa vero quando l'utente conferma di aver chiarito il sintomo. */
 @Serializable
 data class SymptomRecord(val date: LocalDate, val symptom: Symptom, val cleared: Boolean = false)
 

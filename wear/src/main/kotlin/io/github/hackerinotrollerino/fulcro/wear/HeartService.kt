@@ -58,7 +58,7 @@ data class WatchState(
     val viewAt: Long = 0,
     /** Limite superato, visto direttamente dall'orologio. */
     val alarm: Boolean = false,
-    /** Premuto "Ho un sintomo": l'avviso compare qui anche se il telefono non risponde. */
+    /** Premuto "Non sto bene": l'avviso compare qui anche se il telefono non risponde. */
     val symptom: Boolean = false,
     val problem: String? = null,
 )
@@ -183,8 +183,11 @@ class HeartService : LifecycleService() {
         val old = current.value.view
         if (old?.phase == Phase.FERMO && view.phase != Phase.FERMO) { wrist.release(); buzzing?.cancel() }
         current.update { it.copy(view = view, viewAt = SystemClock.elapsedRealtime(), alarm = wrist.active) }
-        if (old != null && old.phase != view.phase) when (view.phase) {
+        // Nelle serie a tempo cambia il testo anche dentro la fase: "Via" e "Cambia lato" si sentono al polso.
+        val changed = old != null && (old.phase != view.phase || (view.phase == Phase.SERIE && view.totalMs != null && old.detail != view.detail && old.action == view.action))
+        if (changed) when (view.phase) {
             Phase.PRONTO, Phase.RECUPERO -> buzz(longArrayOf(0, 200), VibrationAttributes.USAGE_MEDIA)
+            Phase.SERIE -> buzz(longArrayOf(0, 120, 120, 120), VibrationAttributes.USAGE_MEDIA)
             else -> Unit
         }
         if (view.phase == Phase.FINE) lifecycleScope.launch { delay(8_000); finish() }

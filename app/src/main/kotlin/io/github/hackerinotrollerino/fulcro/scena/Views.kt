@@ -3,8 +3,8 @@ package io.github.hackerinotrollerino.fulcro.scena
 import android.content.Context
 import org.json.JSONObject
 
-/** Inquadratura calcolata in Blender per ogni esercizio: gradi attorno al corpo, centro e raggio in metri, rotazione della stanza. */
-data class Framing(val yaw: Float, val center: FloatArray, val radius: Float, val room: Float)
+/** Inquadratura calcolata in Blender per ogni esercizio: gradi attorno al corpo, centro, raggio in pianta e mezza altezza in metri, rotazione della stanza, istante più riconoscibile. */
+class Framing(val yaw: Float, val center: FloatArray, val wide: Float, val tall: Float, val room: Float, val pose: Float)
 
 object Views {
     @Volatile private var cache: Map<String, Framing>? = null
@@ -16,7 +16,7 @@ object Views {
         return json.keys().asSequence().associateWith { id ->
             val o = json.getJSONObject(id)
             val c = o.getJSONArray("centro")
-            Framing(o.getDouble("giro").toFloat(), FloatArray(3) { c.getDouble(it).toFloat() }, o.getDouble("raggio").toFloat(), o.getDouble("stanza").toFloat())
+            Framing(o.getDouble("giro").toFloat(), FloatArray(3) { c.getDouble(it).toFloat() }, o.getDouble("largo").toFloat(), o.getDouble("alto").toFloat(), o.getDouble("stanza").toFloat(), o.getDouble("posa").toFloat())
         }
     }
 }
