@@ -18,7 +18,7 @@ I dati di allenamento e di salute restano sui dispositivi dell'utente.
 Dalla [release più recente](https://github.com/hackerinotrollerino/Fulcro/releases/latest):
 
 1. **Telefono** (Android 12 o successivo): scarica `fulcro-telefono.apk`, aprilo e consenti l'installazione. In *Profilo > Aggiornamenti* dai il permesso di installare app: da lì in poi si aggiorna da sola.
-2. **Orologio** (Wear OS 4 o successivo): attiva *Debug wireless* nelle opzioni sviluppatore, poi dal computer `adb pair IP:PORTA`, `adb connect IP:PORTA` e `adb install fulcro-orologio.apk`.
+2. **Orologio** (Wear OS 4 o successivo): attiva *Debug wireless* nelle opzioni sviluppatore, poi dal computer `adb pair IP:PORTA`, `adb connect IP:PORTA` e `adb install fulcro-orologio.apk`. Apri Fulcro sull'orologio e tocca *Permetti aggiornamenti*: anche lui poi si aggiorna da solo.
 
 ## Struttura
 
