@@ -208,7 +208,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun rate(feel: Feel) { act { it.rate(feel.rpe) }; saveRecords() }
     fun correct(count: Int) { act { it.correct(count) }; saveRecords() }
-    private fun saveRecords() { runner?.let { r -> update { it.copy(history = before + r.records) } } }
+    private fun saveRecords() {
+        val r = runner ?: return
+        update { it.copy(history = before + r.records) }
+        // L'ultima serie si valuta a sessione finita, e può cambiare quanto vale.
+        if (saved) { settle(r); sync(true) }
+    }
 
     private var saved = false
     /** Quello che l'orologio mostra alla fine. */
@@ -220,10 +225,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         saved = true
         val record = r.summary(System.currentTimeMillis(), completed)
         update { it.copy(history = before + r.records, sessions = it.sessions + record) }
-        val v = Vitality.of(data, today)
-        score = v.value
-        closing = if (v.todayChange > 0 && record.counts) "Salute +${v.todayChange}" else "Salute"
+        settle(r)
         writes.launch { runCatching { health.write(record) }.onFailure { Log.w(TAG, "Scrittura salute non riuscita", it) } }
+    }
+
+    /** La salute dopo la sessione, e quanto è salita. */
+    private fun settle(r: SessionRunner) {
+        val was = Vitality.of(data.copy(sessions = data.sessions.filter { it.startedAt != r.startedAt }, history = before), today).value
+        val value = Vitality.of(data, today).value
+        score = value
+        closing = if (value > was) "Salute +${value - was}" else "Salute"
     }
 
     /** Chiude la schermata della sessione. */

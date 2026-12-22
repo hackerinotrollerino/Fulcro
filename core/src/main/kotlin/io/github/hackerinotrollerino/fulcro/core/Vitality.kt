@@ -4,12 +4,13 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.temporal.TemporalAdjusters
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 /**
  * La "salute" da 0 a 100: sale ogni giorno in cui ti alleni e scende poco alla volta quando salti.
- * Premia la costanza, mai lo sforzo: una sessione leggera vale quanto una dura, e la seconda dello stesso giorno non aggiunge niente.
+ * Conta quanto lavori: una sessione dura vale più di una leggera (vedi [Work]). Le sessioni dello stesso giorno si sommano, fino a quanto vale una dura.
  */
-class Vitality private constructor(val days: List<Day>, private val today: LocalDate) {
+class Vitality private constructor(val days: List<Day>, private val today: LocalDate, private val data: AppData) {
     enum class Kind { ALLENATO, RIPOSO, FERMO, SALTATO }
 
     /** [value]: quanto valeva a fine giornata. */
@@ -21,9 +22,16 @@ class Vitality private constructor(val days: List<Day>, private val today: Local
     val todayChange: Int get() = days.lastOrNull()?.takeIf { it.date == today }?.change ?: 0
     val doneToday: Boolean get() = days.lastOrNull()?.let { it.date == today && it.kind == Kind.ALLENATO } == true
 
-    /** Quanto salirebbe con la sessione di oggi, e quanto scenderebbe senza. */
-    val gain: Int get() = if (doneToday) 0 else rise(value)
-    val loss: Int get() = if (doneToday) 0 else -next(days, today, trained = false, frozen = false).change
+    /** Quanto salirebbe finendo la sessione di oggi, e quanto scenderebbe senza. */
+    val gain: Int by lazy { (data.plan(today) as? Plan.Session)?.let(::gain) ?: 0 }
+    val loss: Int get() = if (doneToday) 0 else -next(days, today, null, frozen = false).change
+
+    /** Quanto salirebbe finendo [plan], anche dopo quello che oggi è già stato fatto. */
+    fun gain(plan: Plan.Session): Int {
+        val before = value - todayChange
+        val work = if (doneToday) data.work(today).points else 0.0
+        return (rise(before, Work(work + Work.of(plan).points)) - todayChange).coerceAtLeast(0)
+    }
 
     /** Giorni allenati di fila: riposo guadagnato e giorni fermi non interrompono. */
     val run: Int get() = days.takeLastWhile { it.kind != Kind.SALTATO }.count { it.kind == Kind.ALLENATO }
@@ -47,24 +55,26 @@ class Vitality private constructor(val days: List<Day>, private val today: Local
         const val WEEK_GOAL = 3
         /** Allenamenti in sette giorni che valgono un giorno di riposo gratis. */
         const val REST_EARNED = 5
-        private const val SPEED = 0.12
+        private const val SPEED = 0.16
         private const val WORST = 6
 
         private fun good(days: List<Day>?) = days.orEmpty().count { it.kind == Kind.ALLENATO } >= WEEK_GOAL
 
-        /** Sale in fretta quando è bassa, piano vicino a 100: allenandosi ogni giorno ci si arriva in poco più di tre settimane. */
-        fun rise(from: Int): Int = maxOf(2, ceil((100 - from) * SPEED).toInt()).coerceAtMost(100 - from)
+        /** Sale in fretta quando è bassa, piano vicino a 100, e più il lavoro è duro più sale. */
+        fun rise(from: Int, work: Work): Int =
+            maxOf(1, (2 * work.share).roundToInt(), ceil((100 - from) * SPEED * work.share).toInt()).coerceAtMost(100 - from)
 
-        private fun next(before: List<Day>, date: LocalDate, trained: Boolean, frozen: Boolean): Day {
+        /** [work]: il lavoro del giorno, o niente se non ti sei allenato. */
+        private fun next(before: List<Day>, date: LocalDate, work: Work?, frozen: Boolean): Day {
             val from = before.lastOrNull()?.value ?: 0
             val kind = when {
-                trained -> Kind.ALLENATO
+                work != null -> Kind.ALLENATO
                 frozen -> Kind.FERMO
                 before.takeLast(6).count { it.kind == Kind.ALLENATO } >= REST_EARNED -> Kind.RIPOSO
                 else -> Kind.SALTATO
             }
             val change = when (kind) {
-                Kind.ALLENATO -> rise(from)
+                Kind.ALLENATO -> rise(from, work!!)
                 // Il primo giorno saltato toglie 2, il secondo 4, dal terzo 6.
                 Kind.SALTATO -> -(2 * (before.takeLastWhile { it.kind != Kind.ALLENATO }.count { it.kind == Kind.SALTATO } + 1)).coerceAtMost(WORST).coerceAtMost(from)
                 else -> 0
@@ -76,16 +86,20 @@ class Vitality private constructor(val days: List<Day>, private val today: Local
         fun of(d: AppData, today: LocalDate): Vitality {
             val trained = d.sessions.filter { it.counts && it.date <= today }.map { it.date }.toSet()
             val days = mutableListOf<Day>()
-            var day = trained.minOrNull() ?: return Vitality(days, today)
+            var day = trained.minOrNull() ?: return Vitality(days, today, d)
+            val sets = d.history.groupBy { it.date }
             while (day <= today) {
                 // La giornata di oggi si chiude solo allenandosi: prima di mezzanotte non si perde niente.
-                if (day < today || day in trained) days += next(days, day, day in trained, d.stopped(day))
+                if (day < today || day in trained) d.stopped(day).let { off -> days += next(days, day, if (day in trained) Work.of(sets[day].orEmpty(), felt = !off) else null, off) }
                 day = day.plusDays(1)
             }
-            return Vitality(days, today)
+            return Vitality(days, today, d)
         }
     }
 }
+
+/** Il lavoro fatto in un giorno. Se non era un giorno da spingere, averlo sentito duro non aggiunge valore. */
+fun AppData.work(day: LocalDate) = Work.of(history.filter { it.date == day }, felt = !stopped(day))
 
 /** Un giorno in cui non allenarsi era giusto: malessere, pausa per un sintomo, oppure recupero basso. */
 fun AppData.stopped(day: LocalDate): Boolean = symptoms.any { s ->

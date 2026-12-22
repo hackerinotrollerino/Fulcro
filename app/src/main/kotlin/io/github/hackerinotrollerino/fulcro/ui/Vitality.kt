@@ -64,6 +64,7 @@ import io.github.hackerinotrollerino.fulcro.core.Goal
 import io.github.hackerinotrollerino.fulcro.core.Goals
 import io.github.hackerinotrollerino.fulcro.core.Steps
 import io.github.hackerinotrollerino.fulcro.core.Vitality
+import io.github.hackerinotrollerino.fulcro.core.Work
 import io.github.hackerinotrollerino.fulcro.core.stopped
 import java.time.LocalDate
 import kotlin.math.PI
@@ -183,11 +184,12 @@ fun HealthScreen(d: AppData, today: LocalDate, onBack: () -> Unit) {
         }
         item("regole") {
             Group("Come funziona") {
-                row("Sale quando ti alleni", "Ogni giorno, fino a 100. Una sessione leggera vale quanto una dura.", Segni.Tendenza, Tint.ONE)
+                row("Sale quando ti alleni", "Ogni giorno, fino a 100. Più lavori, più sale: una sessione dura vale anche il triplo di una leggera.", Segni.Tendenza, Tint.ONE)
+                row("Conta il lavoro fatto", "I minuti di esercizio, quanto è duro e quanto ti è costato. Oltre quello che chiede il programma non sale di più.", Segni.Sforzo, Tint.THREE)
                 row("Scende se salti", "Di 2 il primo giorno, di 4 il secondo, poi di 6 al giorno.", Segni.Settimana, Tint.TWO)
                 row("Il riposo si guadagna", "Con ${Vitality.REST_EARNED} allenamenti negli ultimi 6 giorni, un giorno senza non toglie niente.", Segni.Sonno, Tint.THREE)
                 row("Se non stai bene si ferma", "Quando segnali un malessere o hai recuperato poco non scende.", Segni.Malessere, Tint.ALERT)
-                row("Misura la costanza", "Racconta quanto ti alleni con regolarità. Non è un valore medico.", Segni.Fatto, Tint.TWO)
+                row("Misura l'allenamento", "Racconta quanto e con che regolarità ti alleni. Non è un valore medico.", Segni.Fatto, Tint.TWO)
             }
         }
     }
@@ -200,7 +202,9 @@ fun HealthScreen(d: AppData, today: LocalDate, onBack: () -> Unit) {
 @Composable
 fun Reward(d: AppData, today: LocalDate, startedAt: Long, records: Int) {
     val before = remember { d.copy(sessions = d.sessions.filter { it.startedAt != startedAt }, history = d.history.dropLast(records)) }
-    val v = remember { Vitality.of(d, today) }
+    // L'ultima serie si può ancora valutare da qui sotto: il risultato segue i dati, il confronto con prima no.
+    val v = remember(d) { Vitality.of(d, today) }
+    val load = remember(d) { Work.of(d.history.takeLast(records), felt = !d.stopped(today)).load }
     val was = remember { Vitality.of(before, today).value }
     val fresh = remember { Goals.of(before, today).filter { it.done }.map { it.id }.let { old -> Goals.of(d, today).filter { it.done && it.id !in old } } }
     val steps = remember { Steps.of(before.history, d.history.takeLast(records)) }
@@ -219,7 +223,7 @@ fun Reward(d: AppData, today: LocalDate, startedAt: Long, records: Int) {
                 v.value == 100 -> "La salute resta a 100."
                 else -> "Per oggi la salute era già salita: questa è in più."
             }, style = if (v.value > was) MaterialTheme.typography.titleLargeEmphasized else MaterialTheme.typography.bodyLarge, color = if (v.value > was) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-            if (counts && v.run >= 2) Note("${v.run} giorni di fila")
+            if (counts) Note(listOfNotNull("Sessione ${load.label.lowercase()}", "${v.run} giorni di fila".takeIf { v.run >= 2 }).joinToString())
         }
     }
     if (fresh.isNotEmpty()) Panel(color = MaterialTheme.colorScheme.tertiaryContainer, title = if (fresh.size == 1) "Nuovo traguardo" else "Nuovi traguardi") {

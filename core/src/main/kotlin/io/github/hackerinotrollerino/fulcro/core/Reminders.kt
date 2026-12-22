@@ -64,12 +64,14 @@ object Reminders {
         if (away != null && (away > MANY_DAYS && away % 7 != 0L || away in SOME_DAYS + 1..MANY_DAYS && away % 2 != 0L)) return null
         val minutes = (plan.seconds + 30) / 60
         val what = plan.focus.take(3).map { it.short }.let { l -> if (l.size < 2) l.joinToString() else l.dropLast(1).joinToString() + " e " + l.last() }.replaceFirstChar(Char::uppercase)
-        val rise = v.value + v.gain
         if (kind == NudgeKind.SECONDO) {
             // Il secondo avviso ha senso solo se c'è qualcosa da salvare.
             if (away == null || away > 3 || v.loss == 0) return null
-            return Nudge(kind, "Bastano $SHORT_MINUTES minuti", "Salvi la giornata e la salute sale da ${v.value} a $rise.", SHORT_MINUTES, v.value)
+            val short = (d.copy(minutes = SHORT_MINUTES).plan(today) as? Plan.Session)?.let(v::gain) ?: 0
+            val text = if (short > 0) "Salvi la giornata e la salute sale da ${v.value} a ${v.value + short}." else "Salvi la giornata e tieni la salute a ${v.value}."
+            return Nudge(kind, "Bastano $SHORT_MINUTES minuti", text, SHORT_MINUTES, v.value)
         }
+        val rise = v.value + v.gain(plan)
         val light = d.readiness(today).level == ReadinessLevel.RECUPERO
         val title = when {
             away == null -> "La tua prima sessione è pronta"

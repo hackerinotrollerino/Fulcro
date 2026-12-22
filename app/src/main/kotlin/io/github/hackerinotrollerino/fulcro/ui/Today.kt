@@ -44,8 +44,12 @@ import io.github.hackerinotrollerino.fulcro.AppModel
 import io.github.hackerinotrollerino.fulcro.core.AppData
 import io.github.hackerinotrollerino.fulcro.core.Dose
 import io.github.hackerinotrollerino.fulcro.core.Exercise
+import io.github.hackerinotrollerino.fulcro.core.Load
 import io.github.hackerinotrollerino.fulcro.core.Plan
 import io.github.hackerinotrollerino.fulcro.core.PlannedExercise
+import io.github.hackerinotrollerino.fulcro.core.Vitality
+import io.github.hackerinotrollerino.fulcro.core.Work
+import io.github.hackerinotrollerino.fulcro.core.work
 import io.github.hackerinotrollerino.fulcro.dati.Health
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -112,6 +116,8 @@ fun TodayScreen(model: AppModel, padding: PaddingValues, onOpen: (Exercise) -> U
 @Composable
 private fun Cover(d: AppData, today: LocalDate, plan: Plan.Session, done: Boolean, onStart: () -> Unit) = Panel(color = if (done) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.primaryContainer) {
     val chip = MaterialTheme.colorScheme.surfaceBright.copy(alpha = 0.6f)
+    // Dopo una giornata dura non si propone di guadagnare ancora: il resto lo fa il riposo.
+    val gain = remember(d, today) { if (done && d.work(today).load == Load.DURA) 0 else Vitality.of(d, today).gain(plan) }
     if (done) {
         val minutes = d.sessions.filter { it.date == today }.sumOf { it.minutes }.coerceAtLeast(1)
         Text("Fatto per oggi", style = MaterialTheme.typography.headlineMediumEmphasized)
@@ -120,6 +126,8 @@ private fun Cover(d: AppData, today: LocalDate, plan: Plan.Session, done: Boolea
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Tag("${(plan.seconds + 30) / 60} minuti", Segni.Cronometro, chip)
         Tag(n(plan.items.size, "esercizio", "esercizi"), Segni.Manubrio, chip)
+        Tag(remember(plan) { Work.of(plan).load.label }, Segni.Sforzo, chip)
+        if (gain > 0) Tag("Salute +$gain", Segni.Tendenza, chip)
     }
     plan.policy.notes.forEach { Note(it) }
     BigButton(if (done) "Allenati ancora" else "Inizia", Modifier.fillMaxWidth(), Segni.Avvia, 72.dp, onClick = onStart)

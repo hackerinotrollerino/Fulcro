@@ -20,8 +20,16 @@ class VitalityTest {
     private fun session(day: LocalDate, minutes: Int = 25, hour: Int = 18) =
         day.atTime(hour, 0).toInstant(ZoneOffset.UTC).toEpochMilli().let { SessionRecord(day, it, it + minutes * 60_000L, true) }
 
-    /** "x" allenato, "." saltato. */
-    private fun data(pattern: String) = AppData(sessions = pattern.mapIndexedNotNull { i, c -> if (c == 'x') session(start.plusDays(i.toLong())) else null })
+    private fun sets(id: String, day: LocalDate, count: Int, target: Int, rpe: Int? = null) = List(count) { SetRecord(id, day, target, target, rpe) }
+    /** Dieci minuti di squat, oppure otto di marcia e una serie sola. */
+    private fun hard(day: LocalDate) = sets("squat", day, 10, 15)
+    private fun light(day: LocalDate) = sets("marcia", day, 8, 60) + sets("squat", day, 1, 15)
+
+    /** "x" sessione dura, "l" leggera, "." saltato. */
+    private fun data(pattern: String): AppData {
+        val days = pattern.mapIndexedNotNull { i, c -> if (c == '.') null else start.plusDays(i.toLong()) to c }
+        return AppData(sessions = days.map { session(it.first) }, history = days.flatMap { (day, c) -> if (c == 'x') hard(day) else light(day) })
+    }
     private fun of(pattern: String, d: AppData = data(pattern)) = Vitality.of(d, start.plusDays(pattern.length - 1L))
 
     @Test
@@ -29,7 +37,7 @@ class VitalityTest {
         val v = of("x".repeat(40))
         assertTrue(v.days.zipWithNext().all { (a, b) -> b.value > a.value || a.value == 100 })
         val full = v.days.indexOfFirst { it.value == 100 } + 1
-        assertTrue("arriva a 100 in $full giorni", full in 20..28)
+        assertTrue("arriva a 100 in $full giorni", full in 15..24)
         assertEquals(100, v.value)
         assertEquals(0, v.gain)
     }
@@ -49,7 +57,7 @@ class VitalityTest {
         assertEquals(2, v.days.size)
         assertFalse(v.doneToday)
         assertEquals(2, v.loss)
-        assertEquals(Vitality.rise(v.value), v.gain)
+        assertTrue(v.gain > 0)
     }
 
     @Test
@@ -57,20 +65,111 @@ class VitalityTest {
         val v = of("x" + ".".repeat(20) + "x")
         assertTrue(v.days.all { it.value in 0..100 })
         assertEquals(0, v.days[v.days.size - 2].value)
-        assertEquals(12, v.value)
+        assertEquals(16, v.value)
     }
 
     @Test
     fun `tre volte a settimana tiene un livello buono, non cento`() {
         val v = of("x.x.x..".repeat(20))
-        assertTrue("${v.value}", v.value in 55..80)
+        assertTrue("${v.value}", v.value in 70..88)
         assertEquals(20, v.weeks)
+        // Le stesse tre volte, ma leggere, tengono un livello molto più basso.
+        val soft = of("l.l.l..".repeat(20))
+        assertTrue("${soft.value}", soft.value in 10..40)
     }
 
     @Test
-    fun `la seconda sessione del giorno non aggiunge niente`() {
-        val d = data("x").let { it.copy(sessions = it.sessions + it.sessions) }
-        assertEquals(of("x").value, of("x", d).value)
+    fun `una sessione leggera vale meno di una dura, a qualunque livello`() {
+        val (l, m, h) = listOf(8.0, 20.0, 30.0).map(::Work)
+        assertEquals(listOf(Load.LEGGERA, Load.MEDIA, Load.DURA), listOf(l, m, h).map { it.load })
+        for (from in 0..98) assertTrue("$from", Vitality.rise(from, l) in 1..<Vitality.rise(from, h) && Vitality.rise(from, m) in Vitality.rise(from, l)..Vitality.rise(from, h))
+        assertEquals(listOf(5, 11, 16), listOf(l, m, h).map { Vitality.rise(0, it) })
+        assertEquals(0, Vitality.rise(100, h))
+        assertTrue(of("lllll").value < of("xxxxx").value)
+        // Una leggera tutti i giorni: ci si arriva lo stesso, ma ci vuole più del doppio.
+        fun full(c: String) = of(c.repeat(120)).days.indexOfFirst { it.value == 100 } + 1
+        assertTrue("${full("l")} contro ${full("x")}", full("l") > 2 * full("x"))
+    }
+
+    @Test
+    fun `le sessioni dello stesso giorno si sommano fino a una dura`() {
+        val one = data("x")
+        val two = one.copy(sessions = one.sessions + one.sessions, history = one.history + one.history)
+        assertEquals(of("x").value, of("x", two).value)
+        val soft = data("l")
+        val both = soft.copy(sessions = soft.sessions + session(start, hour = 20), history = soft.history + soft.history)
+        assertTrue(of("l", both).value in of("l").value + 1..<of("x").value)
+    }
+
+    @Test
+    fun `il lavoro conta quello che chiede il programma, non di più`() {
+        val asked = Work.of(sets("squat", start, 3, 12))
+        assertEquals(asked.points, Work.of(sets("squat", start, 3, 12).map { it.copy(done = 40) }).points, 0.001)
+        assertEquals(asked.points / 2, Work.of(sets("squat", start, 3, 12).map { it.copy(done = 6) }).points, 0.001)
+        assertEquals(0.0, Work.of(sets("squat", start, 3, 12).map { it.copy(done = 0) }).points, 0.001)
+        // A parità di tempo pesa di più l'esercizio più duro.
+        assertTrue(Work.of(sets("squat", start, 1, 15)).points > Work.of(sets("marcia", start, 1, 60)).points)
+    }
+
+    @Test
+    fun `lo sforzo dichiarato aggiunge, non toglie, e arrivare al limite non paga`() {
+        fun felt(rpe: Int?, over: Boolean = false) = Work.of(sets("squat", start, 3, 12, rpe).map { it.copy(overLimit = over) }).points
+        assertEquals(felt(null), felt(9), 0.001)
+        assertTrue(felt(15) > felt(null))
+        assertEquals(felt(15), felt(17), 0.001)
+        assertEquals("oltre il battito scelto non aggiunge", felt(null), felt(15, over = true), 0.001)
+        // In un giorno di recupero averla sentita dura non la fa valere di più.
+        val tough = AppData(sessions = listOf(session(start)), history = sets("marcia", start, 8, 60, 15))
+        assertTrue(tough.work(start).points > tough.copy(feelings = mapOf(start to 1)).work(start).points)
+    }
+
+    @Test
+    fun `chi finisce il programma prende almeno quello promesso, e seguirlo ogni giorno porta a 100`() {
+        for (minutes in listOf(10, 25, 45)) {
+            var d = AppData(minutes = minutes)
+            var full = 0
+            for (i in 0 until 90) {
+                val day = start.plusDays(i.toLong())
+                val plan = d.plan(day) as Plan.Session
+                val told = Vitality.of(d, day)
+                d = d.copy(
+                    sessions = d.sessions + session(day, minutes),
+                    history = d.history + plan.items.flatMap { p -> List(p.sets) { SetRecord(p.exercise.id, day, p.target, p.target, listOf(null, 11, 15)[i % 3]) } },
+                )
+                val now = Vitality.of(d, day)
+                assertTrue("$minutes minuti, giorno $i", now.value >= told.value + told.gain && now.todayChange > 0 == told.value < 100)
+                if (full == 0 && now.value == 100) full = i + 1
+            }
+            assertTrue("$minutes minuti: 100 in $full giorni", full in when (minutes) { 10 -> 45..85; 25 -> 20..40; else -> 15..28 })
+        }
+    }
+
+    @Test
+    fun `una giornata di mobilità, anche lunga, vale meno di una di forza`() {
+        for (level in listOf(null, 20, 90)) for (minutes in listOf(25, 35, 45)) {
+            var d = AppData(minutes = minutes, test = level?.let { l -> Area.entries.associateWith { l } } ?: emptyMap())
+            val shares = mapOf(true to mutableListOf<Double>(), false to mutableListOf())
+            for (i in 0L until 42L) {
+                val day = start.plusDays(i)
+                val plan = d.plan(day) as Plan.Session
+                val work = Work.of(plan)
+                if (i > 3) shares.getValue(plan.policy.strength) += work.share
+                if (!plan.policy.strength) assertTrue("$level $minutes $day ${work.share}", work.load < Load.DURA)
+                d = d.copy(history = d.history + plan.items.flatMap { p -> List(p.sets) { SetRecord(p.exercise.id, day, p.target, p.target, 13) } })
+            }
+            assertTrue("$level $minutes", shares.getValue(true).average() > 1.25 * shares.getValue(false).average())
+        }
+    }
+
+    @Test
+    fun `una sessione più lunga promette di più, e dopo una leggera c'è ancora spazio`() {
+        val gains = listOf(10, 25, 45).map { Vitality.of(AppData(minutes = it), start).gain }
+        assertTrue("$gains", gains[0] < gains[1] && gains[1] < gains[2])
+        val d = data("l").copy(minutes = 45)
+        val plan = d.plan(start) as Plan.Session
+        val v = Vitality.of(d, start)
+        assertTrue(v.doneToday && v.gain(plan) > 0)
+        assertEquals("dopo una dura no", 0, Vitality.of(data("x"), start).gain(plan))
     }
 
     @Test
@@ -104,7 +203,7 @@ class VitalityTest {
     fun `senza sessioni vale zero e invita a partire`() {
         val v = Vitality.of(AppData(), start)
         assertEquals(0, v.value)
-        assertEquals(12, v.gain)
+        assertTrue(v.gain in 5..15)
         assertEquals(0, v.loss)
         assertEquals(0, v.weeks)
     }
@@ -187,7 +286,12 @@ class VitalityTest {
         val v = Vitality.of(d, start.plusDays(3))
         assertEquals("3 giorni di fila: continui?", m.title)
         assertTrue(m.text, "da ${v.value} a ${v.value + v.gain}" in m.text && m.minutes == 25 && Regex("\\d+ minuti") in m.text)
-        assertTrue("da 0: con oggi arriva a 12" in Reminders.message(AppData(), start, NudgeKind.PROMEMORIA)!!.text)
+        assertTrue("da 0: con oggi arriva a ${Vitality.of(AppData(), start).gain}" in Reminders.message(AppData(), start, NudgeKind.PROMEMORIA)!!.text)
+        // Il secondo avviso propone dieci minuti: promette quello che valgono dieci minuti.
+        val short = Reminders.message(data("x"), start.plusDays(1), NudgeKind.SECONDO)!!
+        val two = Vitality.of(data("x"), start.plusDays(1))
+        val ten = Vitality.of(data("x").copy(minutes = 10), start.plusDays(1)).gain
+        assertTrue(short.text, ten < two.gain && "da ${two.value} a ${two.value + ten}." in short.text)
         val week = Reminders.message(data("x.x.x..x"), start.plusDays(7), NudgeKind.RIEPILOGO)!!
         assertEquals("La tua settimana: 3 sessioni, 1 h e 15 min", week.title)
         assertNull(Reminders.message(AppData(), start, NudgeKind.RIEPILOGO))
