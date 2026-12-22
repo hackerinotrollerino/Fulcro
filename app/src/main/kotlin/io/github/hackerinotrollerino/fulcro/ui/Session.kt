@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.hackerinotrollerino.fulcro.AppModel
+import io.github.hackerinotrollerino.fulcro.core.Catalog
 import io.github.hackerinotrollerino.fulcro.core.Dose
 import io.github.hackerinotrollerino.fulcro.core.Feel
 import io.github.hackerinotrollerino.fulcro.core.HeartStatus
@@ -201,7 +202,7 @@ private fun Rating(model: AppModel, r: SessionRunner, s: SessionState) {
     Choices(Feel.entries.map { it to it.label }, { done.rpe == it.rpe }, model::rate)
     if ((done.rpe ?: 0) > r.plan.policy.maxRpe) Note("Più del previsto per oggi: recupero più lungo e serie più corte.")
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Fatte davvero", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Text(if (Catalog.get(done.exerciseId).dose is Dose.Seconds) "Secondi tenuti davvero" else "Fatte davvero", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
         OutlinedButton({ model.correct(done.done - 1) }) { Text("−") }
         Text("${done.done}", style = MaterialTheme.typography.titleLarge)
         OutlinedButton({ model.correct(done.done + 1) }) { Text("+") }
@@ -236,13 +237,14 @@ private fun Summary(model: AppModel, r: SessionRunner, s: SessionState, modifier
     Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp), Arrangement.spacedBy(16.dp)) {
         val beats = r.records.mapNotNull { it.hrAvg }
         val start = remember { model.now }
-        Text("${((start - r.startedAt) / 60_000).coerceAtLeast(1)} minuti, ${r.records.size} serie", style = MaterialTheme.typography.headlineMedium)
+        val minutes = ((start - r.startedAt) / 60_000).coerceAtLeast(1)
+        Text("${if (minutes == 1L) "1 minuto" else "$minutes minuti"}, ${r.records.size} serie", style = MaterialTheme.typography.headlineMedium)
         if (beats.isNotEmpty()) Text("Battito medio ${beats.average().toInt()}, massimo ${r.records.mapNotNull { it.hrPeak }.max()}.", style = MaterialTheme.typography.bodyLarge)
         if (s.holds > 0) Panel(color = MaterialTheme.colorScheme.errorContainer) {
             Text("Il battito ha superato il limite ${s.holds} ${if (s.holds == 1) "volta" else "volte"}. Resta seduto finché scende, e parlane con il medico se succede spesso.", color = MaterialTheme.colorScheme.onErrorContainer)
         }
         Rating(model, r, s)
-        Note("Alzati con calma e bevi. Se domani ti senti sfinito, segnalalo nel Profilo.")
+        Note("Alzati con calma e bevi. Domani rispondi a Â«Come ti senti?Â»: la sessione si adatta.")
         BigButton("Chiudi") { model.close() }
     }
 }
