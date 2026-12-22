@@ -6,9 +6,11 @@ import android.util.Log
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
+import io.github.hackerinotrollerino.fulcro.core.Anatomy
 import io.github.hackerinotrollerino.fulcro.core.Catalog
+import io.github.hackerinotrollerino.fulcro.scena.Glow
 import io.github.hackerinotrollerino.fulcro.scena.Look
-import io.github.hackerinotrollerino.fulcro.scena.Muscles
+import io.github.hackerinotrollerino.fulcro.scena.Paint
 import io.github.hackerinotrollerino.fulcro.scena.Stage
 import java.io.File
 import kotlinx.coroutines.delay
@@ -23,13 +25,16 @@ class PhotoActivity : ComponentActivity() {
         setContentView(FrameLayout(this).apply { addView(stage, SIDE, SIDE) })
         val folder = File(filesDir, "miniature").apply { mkdirs() }
         val only = intent.getStringExtra("solo")?.split(",")
+        // Sfondo trasparente e palco neutro: le miniature stanno bene con ogni tema.
+        stage.dress(Paint(0xFFC4C7CF.toInt(), 0xFFDDDFE6.toInt(), 0xFF6F86A6.toInt(), 0xFF76546F.toInt()))
         lifecycleScope.launch {
             for (e in Catalog.all) {
                 if (only != null && e.id !in only) continue
-                stage.show(Look(e.id, Muscles.of(e)))
+                stage.show(Look(e.id, Glow.of(e), Anatomy.sides(e.id, true)))
                 stage.strike()
                 delay(100)
                 while (!stage.ready) delay(50)
+                stage.strike()
                 delay(350)
                 // Disegnata al doppio e ridotta: bordi più puliti.
                 val small = Bitmap.createScaledBitmap(checkNotNull(stage.getBitmap(SIDE, SIDE)), SIDE / 2, SIDE / 2, true)

@@ -46,15 +46,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import io.github.hackerinotrollerino.fulcro.AppModel
+import io.github.hackerinotrollerino.fulcro.core.Anatomy
 import io.github.hackerinotrollerino.fulcro.core.Area
+import io.github.hackerinotrollerino.fulcro.core.Box as Zone
 import io.github.hackerinotrollerino.fulcro.core.Catalog
 import io.github.hackerinotrollerino.fulcro.core.Dose
 import io.github.hackerinotrollerino.fulcro.core.Exercise
 import io.github.hackerinotrollerino.fulcro.core.Feel
+import io.github.hackerinotrollerino.fulcro.core.Guides
+import io.github.hackerinotrollerino.fulcro.core.Role
 
 // ---- Catalogo
 
@@ -104,28 +107,37 @@ private fun ExerciseCard(e: Exercise, modifier: Modifier, onClick: () -> Unit) =
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ExerciseDetail(e: Exercise, model: AppModel, onOpen: (Exercise) -> Unit, onBack: () -> Unit) {
-    var paused by remember(e.id) { mutableStateOf(false) }
     var slow by remember(e.id) { mutableStateOf(false) }
+    var tab by rememberSaveable(e.id) { mutableStateOf(Tab.COME) }
+    val muscles = tab == Tab.MUSCOLI
+    // Fra i muscoli il robot si ferma in posa finché non si preme Avvia.
+    var moving by remember(e.id, tab) { mutableStateOf(!muscles) }
+    var picked by remember(e.id, tab) { mutableStateOf<Role?>(null) }
     val stage = LocalStage.current.value
-    DarkStatusIcons()
-    StagePane(0.46f, MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.colorScheme.onSurface, stage = {
-        StageView(e, Modifier.fillMaxSize(), !paused, if (slow) 0.4f else 1f, covered(0.dp, 104.dp)) { model.hide(GIRA) }
+    val guide = Guides.of(e.id)
+    val focus = Anatomy.of(e.id)
+    fun pick(role: Role) { picked = if (picked === role) null else role }
+    LaunchedEffect(tab, picked) { if (muscles) stage.face(picked?.let { mapOf(it.plates to 1f) } ?: focus.weights(guide.roles)) }
+    StagePane(0.52f, MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.colorScheme.onSurface, stage = {
+        StageView(e, Modifier.fillMaxSize(), muscles || moving, if (slow) 0.4f else 1f, covered(44.dp, 104.dp), muscles && !moving, picked?.plates) { model.hide(GIRA) }
+        if (muscles) MuscleNames(guide.roles, focus, picked, taken = listOf(Zone(0f, 0f, 68f, 104f)), bottom = 112f, onPick = ::pick)
         StageButton(Segni.Indietro, "Indietro", Modifier.statusBarsPadding().padding(12.dp), onBack)
         HorizontalFloatingToolbar(true, Modifier.align(Alignment.BottomCenter).padding(bottom = 44.dp)) {
-            FilledIconToggleButton(!paused, { paused = !it }) { Icon(if (paused) Segni.Avvia else Segni.Pausa, if (paused) "Riprendi" else "Ferma l'animazione") }
+            FilledIconToggleButton(moving, { moving = it }) { Icon(if (moving) Segni.Pausa else Segni.Avvia, if (moving) "Ferma l'animazione" else "Avvia l'animazione") }
             FilledIconToggleButton(slow, { slow = it }) { Icon(Segni.Lento, "Rallenta") }
-            IconButton(stage::resetView) { Icon(Segni.Vista, "Vista iniziale") }
+            IconButton({ if (muscles) { picked = null; stage.face(focus.weights(guide.roles)) } else stage.resetView() }) { Icon(Segni.Vista, "Vista iniziale") }
         }
-        if (GIRA !in model.data.hidden) Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp)) { Tag("Trascina per girare", Segni.Gira) }
+        if (GIRA !in model.data.hidden && !muscles) Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp)) { Tag("Trascina per girare", Segni.Gira) }
     }) {
         Text(e.name, Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.headlineLargeEmphasized)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Tag(e.effort.label, Segni.Sforzo, MaterialTheme.colorScheme.primaryContainer)
             Tag("Da ${e.dose.min} a ${e.dose.label(e.dose.max, true)}", Segni.Manubrio, MaterialTheme.colorScheme.primaryContainer)
-            e.primary.forEach { Tag(it.label, dot = Color(0xFFE85C17), color = MaterialTheme.colorScheme.surfaceBright) }
-            e.secondary.forEach { Tag(it.label, dot = Color(0xFFF0A857), color = MaterialTheme.colorScheme.surfaceBright) }
         }
-        Group("Come si fa") {
+        Text(guide.purpose, Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.bodyLarge)
+        Choice(Tab.entries, tab, { it.label }, { if (it != tab) { tab = it; if (it == Tab.COME) stage.resetView() } })
+        if (muscles) return@StagePane MuscleGuide(guide, focus, picked, ::pick)
+        Group {
             e.steps.forEachIndexed { i, step -> custom({ Number(i + 1) }, null, null, null) { Text(step, style = MaterialTheme.typography.bodyLarge) } }
             custom({ RoundIcon(Segni.Respiro, Tint.THREE) }, null, null, null) { Text(e.breathing, style = MaterialTheme.typography.bodyLarge) }
         }
@@ -146,6 +158,8 @@ fun ExerciseDetail(e: Exercise, model: AppModel, onOpen: (Exercise) -> Unit, onB
 }
 
 private const val GIRA = "gira"
+
+private enum class Tab(val label: String) { COME("Come si fa"), MUSCOLI("Muscoli") }
 
 private fun GroupScope.variant(e: Exercise, detail: String, onClick: () -> Unit) =
     custom({ Thumbnail(e, Modifier.size(56.dp).clip(RoundedCornerShape(16.dp))) }, detail, onClick, { Icon(Segni.Avanti, null) }) { Text(e.name, style = MaterialTheme.typography.titleMedium) }

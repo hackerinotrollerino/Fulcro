@@ -1,20 +1,15 @@
-"""Esporta persona, stanza, oggetti e tutte le clip in un solo GLB. Uso: blender --background clip.blend --python export.py -- fulcro.glb"""
+"""Esporta robot, palco, oggetti e tutte le clip in un solo GLB. Uso: blender --background clip.blend --python export.py -- fulcro.glb
+
+Ogni piastra muscolare ha il suo materiale, con il nome del muscolo: l'app lo accende cambiando i colori.
+"""
 import sys
 
 import bpy
 
 out = sys.argv[sys.argv.index("--") + 1]
 for o in bpy.data.objects:
-    o.select_set(o.name in ("Corpo", "Oggetti", "Stanza", "Sedia", "Scheletro"))
+    o.select_set(o.name in ("Corpo", "Oggetti", "Parete", "Pavimento", "Scheletro"))
 bpy.data.objects["Scheletro"].animation_data.action = None
-# Pelle e vestiti li tinge l'app, con i muscoli dell'esercizio: nel modello basta un segnaposto.
-for name in ("PELLE", "MAGLIA", "PANTALONI"):
-    nt = bpy.data.materials[name].node_tree
-    b = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
-    small = bpy.data.images.new("tinta_" + name.lower(), 4, 4)
-    small.pixels = [0.5, 0.5, 0.5, 1.0] * 16
-    small.pack()
-    b.inputs["Base Color"].links[0].from_node.image = small
 bpy.ops.export_scene.gltf(
     filepath=out, export_format="GLB", use_selection=True, export_yup=True, export_apply=False,
     export_animations=True, export_animation_mode="ACTIONS", export_force_sampling=False,

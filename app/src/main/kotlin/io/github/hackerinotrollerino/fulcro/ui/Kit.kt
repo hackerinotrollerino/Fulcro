@@ -41,6 +41,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
@@ -87,9 +88,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.temporal.TemporalAdjusters
@@ -105,18 +108,18 @@ val trough: Color @Composable get() = if (isSystemInDarkTheme()) MaterialTheme.c
 /** Schermata con il titolo grande che si riduce scorrendo. */
 @Composable
 fun Page(
-    title: String, padding: PaddingValues, subtitle: String? = null, state: LazyListState = rememberLazyListState(), bottom: Dp = 24.dp, content: LazyListScope.() -> Unit,
+    title: String, padding: PaddingValues, subtitle: String? = null, state: LazyListState = rememberLazyListState(), bottom: Dp = 24.dp, onBack: (() -> Unit)? = null, content: LazyListScope.() -> Unit,
 ) {
     val bar = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer).nestedScroll(bar.nestedScrollConnection)) {
-        PageBar(title, subtitle, bar)
+        PageBar(title, subtitle, bar, onBack)
         LazyColumn(Modifier.fillMaxSize(), state, PaddingValues(Margine, 8.dp, Margine, padding.calculateBottomPadding() + bottom), verticalArrangement = Arrangement.spacedBy(20.dp), content = content)
     }
 }
 
 @Composable
-fun PageBar(title: String, subtitle: String?, scroll: androidx.compose.material3.TopAppBarScrollBehavior) = LargeFlexibleTopAppBar(
-    { Text(title) }, subtitle = subtitle?.let { { Text(it) } }, scrollBehavior = scroll,
+fun PageBar(title: String, subtitle: String?, scroll: androidx.compose.material3.TopAppBarScrollBehavior, onBack: (() -> Unit)? = null) = LargeFlexibleTopAppBar(
+    { Text(title) }, navigationIcon = { if (onBack != null) FilledTonalIconButton(onBack, IconButtonDefaults.shapes(), Modifier.padding(start = 8.dp)) { Icon(Segni.Indietro, "Indietro") } }, subtitle = subtitle?.let { { Text(it) } }, scrollBehavior = scroll,
     colors = TopAppBarDefaults.topAppBarColors(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.colorScheme.surfaceContainer),
 )
 
@@ -182,12 +185,14 @@ class GroupScope {
         }
     }
 
-    fun custom(leading: @Composable (() -> Unit)?, detail: String?, onClick: (() -> Unit)?, trailing: @Composable (() -> Unit)?, content: @Composable () -> Unit) {
+    /** [over]: una riga piccola sopra il titolo. [on]: la riga scelta, evidenziata. */
+    fun custom(leading: @Composable (() -> Unit)?, detail: String?, onClick: (() -> Unit)?, trailing: @Composable (() -> Unit)?, over: String? = null, on: Boolean = false, content: @Composable () -> Unit) {
         rows += { shapes ->
-            val colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceBright)
+            val colors = ListItemDefaults.segmentedColors(containerColor = if (on) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceBright)
             val support: @Composable (() -> Unit)? = detail?.let { { Text(it) } }
-            if (onClick != null) SegmentedListItem(onClick = onClick, shapes = shapes, leadingContent = leading, trailingContent = trailing, supportingContent = support, verticalAlignment = Alignment.CenterVertically, colors = colors, content = content)
-            else SegmentedListItem(shapes, leadingContent = leading, trailingContent = trailing, supportingContent = support, verticalAlignment = Alignment.CenterVertically, colors = colors, content = content)
+            val above: @Composable (() -> Unit)? = over?.let { { Text(it) } }
+            if (onClick != null) SegmentedListItem(onClick = onClick, shapes = shapes, leadingContent = leading, trailingContent = trailing, overlineContent = above, supportingContent = support, verticalAlignment = Alignment.CenterVertically, colors = colors, content = content)
+            else SegmentedListItem(shapes, leadingContent = leading, trailingContent = trailing, overlineContent = above, supportingContent = support, verticalAlignment = Alignment.CenterVertically, colors = colors, content = content)
         }
     }
 
@@ -271,10 +276,14 @@ fun Asked(question: String, answer: String?) = Row(Modifier.fillMaxWidth(), Arra
 @Composable
 fun Figure(value: String, label: String, tint: Tint, modifier: Modifier = Modifier) = Surface(modifier.semantics(mergeDescendants = true) { }, Grande, tint.container, tint.ink) {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 18.dp)) {
-        Text(value, style = MaterialTheme.typography.headlineLargeEmphasized, maxLines = 1)
-        Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        // Con il testo ingrandito si riducono quanto basta per restare interi.
+        Fitted(value, MaterialTheme.typography.headlineLargeEmphasized)
+        Fitted(label, MaterialTheme.typography.labelLarge)
     }
 }
+
+@Composable
+private fun Fitted(text: String, style: TextStyle) = Text(text, style = style, maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(8.sp, style.fontSize, 0.5.sp))
 
 /** La settimana da lunedì a domenica: i giorni allenati diventano un biscotto pieno. */
 @Composable

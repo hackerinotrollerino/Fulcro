@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.hackerinotrollerino.fulcro.avvisi.Nudges
 import io.github.hackerinotrollerino.fulcro.core.AppData
 import io.github.hackerinotrollerino.fulcro.core.Coach
 import io.github.hackerinotrollerino.fulcro.core.Command
@@ -26,6 +27,7 @@ import io.github.hackerinotrollerino.fulcro.core.SetRecord
 import io.github.hackerinotrollerino.fulcro.core.Step
 import io.github.hackerinotrollerino.fulcro.core.Symptom
 import io.github.hackerinotrollerino.fulcro.core.SymptomRecord
+import io.github.hackerinotrollerino.fulcro.core.Vitality
 import io.github.hackerinotrollerino.fulcro.core.WatchView
 import io.github.hackerinotrollerino.fulcro.dati.Health
 import io.github.hackerinotrollerino.fulcro.dati.Store
@@ -58,6 +60,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var watchName by mutableStateOf<String?>(null)
         private set
     val healthAvailable = health.available
+    /** Il telefono lascia mandare le notifiche. */
+    var nudged by mutableStateOf(Nudges.allowed(app))
+        private set
 
     // ---- Sessione in corso
     var runner by mutableStateOf<SessionRunner?>(null)
@@ -78,6 +83,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun update(change: (AppData) -> AppData) {
         val next = change(data)
+        if (next.reminders != data.reminders || next.sessions !== data.sessions) Nudges.schedule(getApplication(), next)
         data = next
         writes.launch { runCatching { store.save(next) }.onFailure { Log.e(TAG, "Salvataggio non riuscito", it) } }
     }
@@ -85,6 +91,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** A ogni ritorno in primo piano: giorno, salute, orologio e aggiornamenti. */
     fun refresh() {
         today = LocalDate.now()
+        nudged = Nudges.allowed(getApplication())
+        Nudges.clear(getApplication())
+        Nudges.schedule(getApplication(), data)
         viewModelScope.launch { syncHealth() }
         viewModelScope.launch { watchName = link.find() }
         viewModelScope.launch { if (Updater.state.value !is UpdateState.Ready) Updater.prepare(getApplication()) }
@@ -126,6 +135,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    /** Dal tasto della notifica: prepara subito una sessione di quella durata. La prima serie parte comunque con un tocco. */
+    fun startNow(minutes: Int) { if (runner == null) (data.copy(minutes = minutes).plan(LocalDate.now()) as? Plan.Session)?.let(::start) }
 
     /** Voce, segnali acustici e vibrazione dentro una serie a tempo o nel recupero. */
     private fun guide(r: SessionRunner) {
@@ -196,16 +208,33 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun rate(feel: Feel) { act { it.rate(feel.rpe) }; saveRecords() }
     fun correct(count: Int) { act { it.correct(count) }; saveRecords() }
-    private fun saveRecords() { runner?.let { r -> update { it.copy(history = before + r.records) } } }
+    private fun saveRecords() {
+        val r = runner ?: return
+        update { it.copy(history = before + r.records) }
+        // L'ultima serie si valuta a sessione finita, e può cambiare quanto vale.
+        if (saved) { settle(r); sync(true) }
+    }
 
     private var saved = false
+    /** Quello che l'orologio mostra alla fine. */
+    private var closing = "Sessione finita"
+    private var score: Int? = null
     private fun finish(completed: Boolean) {
         val r = runner ?: return
         if (saved || r.records.isEmpty()) return
         saved = true
         val record = r.summary(System.currentTimeMillis(), completed)
         update { it.copy(history = before + r.records, sessions = it.sessions + record) }
+        settle(r)
         writes.launch { runCatching { health.write(record) }.onFailure { Log.w(TAG, "Scrittura salute non riuscita", it) } }
+    }
+
+    /** La salute dopo la sessione, e quanto è salita. */
+    private fun settle(r: SessionRunner) {
+        val was = Vitality.of(data.copy(sessions = data.sessions.filter { it.startedAt != r.startedAt }, history = before), today).value
+        val value = Vitality.of(data, today).value
+        score = value
+        closing = if (value > was) "Salute +${value - was}" else "Salute"
     }
 
     /** Chiude la schermata della sessione. */
@@ -220,12 +249,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         runner = null
         live = null
         saved = false
+        score = null
+        closing = "Sessione finita"
         askSymptom = false
         Updater.busy = false
     }
 
     fun report(symptom: Symptom) = update { it.copy(symptoms = it.symptoms + SymptomRecord(today, symptom)) }
-    fun clearSymptoms() = update { d -> d.copy(symptoms = d.symptoms.map { it.copy(cleared = true) }) }
+    fun clearSymptoms() = update { d -> d.copy(symptoms = d.symptoms.map { if (it.cleared) it else it.copy(cleared = true, clearedOn = today) }) }
 
     private fun sync(force: Boolean) {
         val r = runner ?: return
@@ -249,7 +280,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
         val detail = when {
             s.phase == Phase.FERMO -> "Siediti e respira"
-            s.phase == Phase.FINE -> "Sessione finita"
+            s.phase == Phase.FINE -> closing
             s.pausedAt != null -> "In pausa"
             s.phase == Phase.RECUPERO -> "Recupero"
             timed?.step == Step.PREPARATI -> "Mettiti in posizione"
@@ -258,7 +289,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
         // In pausa il conto è fermo: all'orologio non arriva, altrimenti lo farebbe correre da solo.
         val left = r.remaining(now).takeIf { s.pausedAt == null }
-        return WatchView(s.phase, r.item.exercise.name, detail, action, left, r.plan.policy.maxHeartRate, left?.let { timed?.totalMs ?: s.restMs })
+        val end = s.phase == Phase.FINE
+        return WatchView(s.phase, if (end) "Fatto!" else r.item.exercise.name, detail, action, left, r.plan.policy.maxHeartRate, left?.let { timed?.totalMs ?: s.restMs }, score.takeIf { end })
     }
 
     private fun buzz(times: Int, alarm: Boolean = false) {

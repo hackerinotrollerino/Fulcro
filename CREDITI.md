@@ -4,10 +4,10 @@ Materiali di terzi usati nelle dimostrazioni 3D, tutti con licenza [CC0](https:/
 
 | Cosa | Da dove |
 |---|---|
-| Corpo, pelle, occhi, capelli, vestiti | [MakeHuman](https://static.makehumancommunity.org/), tramite [MPFB](https://static.makehumancommunity.org/mpfb.html) |
-| Parquet `laminate_floor_02`, rovere `oak_veneer_01`, sedia `dining_chair_02`, luce `lebombo` | [Poly Haven](https://polyhaven.com/) |
+| Proporzioni e scheletro da cui parte il robot | [MakeHuman](https://static.makehumancommunity.org/), tramite [MPFB](https://static.makehumancommunity.org/mpfb.html) |
+| Legno della sedia, `oak_veneer_01` | [Poly Haven](https://polyhaven.com/) |
 
-I vestiti sono modificati: pantaloni accorciati, tessuto e colori rifatti. La persona è generica e non raffigura nessuno.
+Il resto (gusci, testa, mani, stivali, oggetti, luce) è disegnato dagli script in `tools/blender`. Il robot è generico e non riproduce un prodotto in commercio.
 
 Carattere: [Google Sans Flex](https://github.com/googlefonts/googlesans-flex) di Google, ridotto ai segni che servono, licenza [SIL Open Font License 1.1](licenze/GoogleSansFlex-OFL.txt).
 

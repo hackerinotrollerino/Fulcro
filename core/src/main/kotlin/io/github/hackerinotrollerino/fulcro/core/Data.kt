@@ -29,8 +29,10 @@ data class SessionRecord(
 ) {
     val minutes get() = ((endedAt - startedAt) / 60_000).toInt()
 
-    /** Vale come allenamento del giorno: finita, oppure interrotta dopo almeno 5 minuti. */
-    val counts get() = completed || minutes >= 5
+    /** Vale come allenamento del giorno: almeno 5 minuti, anche se interrotta. Saltare tutti gli esercizi non basta. */
+    val counts get() = minutes >= MINUTI_MINIMI
+
+    companion object { const val MINUTI_MINIMI = 5 }
 }
 
 /** Tutto quello che l'app ricorda. Vive in un solo file sul telefono. */
@@ -51,6 +53,7 @@ data class AppData(
     val voice: Boolean = true,
     /** Suggerimenti già chiusi. */
     val hidden: Set<String> = emptySet(),
+    val reminders: ReminderSettings = ReminderSettings(),
 ) {
     /** Mediana recente del battito a riposo: serve per leggere la fatica. */
     fun restingHr(today: LocalDate): Int? =

@@ -85,15 +85,3 @@ fun NoStatusBar() {
         onDispose { bars.show(WindowInsetsCompat.Type.statusBars()) }
     }
 }
-
-/** Sopra il palco 3D, che è sempre una stanza chiara, l'ora e le icone di sistema restano scure anche con il tema scuro. */
-@Composable
-fun DarkStatusIcons(on: Boolean = true) {
-    val view = LocalView.current
-    val night = isSystemInDarkTheme()
-    DisposableEffect(on, night) {
-        val bars = WindowCompat.getInsetsController((view.context as Activity).window, view)
-        bars.isAppearanceLightStatusBars = on || !night
-        onDispose { bars.isAppearanceLightStatusBars = !night }
-    }
-}

@@ -1,13 +1,14 @@
-"""Stanza e oggetti di scena. Ogni oggetto segue un osso proprio, cosi' le clip decidono dove sta."""
+"""Palco e oggetti di scena. Ogni oggetto segue un osso proprio, cosi' le clip decidono dove sta."""
 import math
 import os
 
 import bmesh
 import bpy
+import numpy as np
 from mathutils import Matrix, Vector
 
-PROPS = ("stanza", "sedia", "tavolo", "tappetino", "cuscino", "elastico_a", "elastico_b")
-HALF, HEIGHT = 2.4, 2.6  # mezza larghezza e altezza della stanza
+PROPS = ("muro", "sedia", "tavolo", "tappetino", "cuscino", "elastico_a", "elastico_b")
+FLOOR = 1.9  # raggio del pavimento, che svanisce verso il bordo
 
 
 def look(name, tex, base=None, normal=None, rough=None, color=(0.8, 0.8, 0.8), roughness=0.7, emit=None, single=False, nstrength=0.8):
@@ -103,91 +104,85 @@ def dress(o, rig):
     return o
 
 
-def room(rig, tex):
-    look("PARQUET", tex, "laminate_floor_02_diff.jpg", "laminate_floor_02_nor.jpg", "laminate_floor_02_rough.jpg", single=True, nstrength=0.5)
-    look("PARETE", tex, color=(0.74, 0.70, 0.63), roughness=0.95, single=True)
-    look("PARETE_ACCENTO", tex, color=(0.40, 0.47, 0.45), roughness=0.95, single=True)
-    look("LEGNO_BIANCO", tex, color=(0.86, 0.85, 0.82), roughness=0.45, single=True)
-    look("CIELO", tex, color=(0.05, 0.05, 0.05), emit=(0.80, 0.90, 1.0), single=True)
-    look("QUADRO", tex, color=(0.62, 0.40, 0.22), roughness=0.9, single=True)
-    b = Builder("Stanza", ["PARQUET", "PARETE", "PARETE_ACCENTO", "LEGNO_BIANCO", "CIELO", "QUADRO"])
-    h, t, z = HALF, HEIGHT, -0.010
-    b.quad("stanza", "PARQUET", ((-h, -h, z), (h, -h, z), (h, h, z), (-h, h, z)), 1.9)
-    b.quad("stanza", "PARETE", ((-h, h, z), (h, h, z), (h, h, t), (-h, h, t)))       # parete per gli esercizi al muro
-    b.quad("stanza", "PARETE", ((h, h, z), (h, -h, z), (h, -h, t), (h, h, t)))
-    b.quad("stanza", "PARETE", ((h, -h, z), (-h, -h, z), (-h, -h, t), (h, -h, t)))
-    y0, y1, z0, z1 = -0.85, 0.75, 0.85, 2.15                                         # finestra
-    for c in (((-h, -h, z), (-h, y0, z), (-h, y0, t), (-h, -h, t)), ((-h, y1, z), (-h, h, z), (-h, h, t), (-h, y1, t)),
-              ((-h, y0, z), (-h, y1, z), (-h, y1, z0), (-h, y0, z0)), ((-h, y0, z1), (-h, y1, z1), (-h, y1, t), (-h, y0, t))):
-        b.quad("stanza", "PARETE_ACCENTO", c)
-    b.quad("stanza", "CIELO", ((-h - 0.10, y0, z0), (-h - 0.10, y1, z0), (-h - 0.10, y1, z1), (-h - 0.10, y0, z1)))
+def studio(rig, tex):
+    """Un pavimento che sfuma nel colore della schermata e una parete liscia per gli esercizi al muro. I colori li mette l'app."""
+    look("PAVIMENTO", tex, color=(0.80, 0.80, 0.80), roughness=0.85)
+    look("PARETE", tex, color=(0.80, 0.80, 0.80), roughness=0.9, single=True)
+    nt = bpy.data.materials["PAVIMENTO"].node_tree
+    n = 256
+    x, y = np.meshgrid((np.arange(n) + 0.5) / n * 2 - 1, (np.arange(n) + 0.5) / n * 2 - 1)
+    r = np.clip((np.hypot(x, y) - 0.30) / 0.68, 0, 1)
+    px = np.ones((n, n, 4))
+    px[..., 3] = 1 - r * r * (3 - 2 * r)
+    img = bpy.data.images.new("sfumatura", n, n, alpha=True)
+    img.pixels = px.ravel().tolist()
+    img.pack()
+    t = nt.nodes.new("ShaderNodeTexImage")
+    t.image = img
+    bsdf = next(k for k in nt.nodes if k.type == "BSDF_PRINCIPLED")
+    nt.links.new(t.outputs["Color"], bsdf.inputs["Base Color"])
+    nt.links.new(t.outputs["Alpha"], bsdf.inputs["Alpha"])
+    bpy.data.materials["PAVIMENTO"].surface_render_method = "BLENDED"
 
-    def panel(a, c, n, height, thick, base=0.0):
-        """Listello sottile visibile solo dall'interno."""
-        a, c, n = Vector(a), Vector(c), Vector(n)
-        up = Vector((0, 0, height))
-        p, q = a + n * thick + Vector((0, 0, base)), c + n * thick + Vector((0, 0, base))
-        b.quad("stanza", "ZOCCOLO", (p, q, q + up, p + up))
-        b.quad("stanza", "ZOCCOLO", (p + up, q + up, q + up - n * thick, p + up - n * thick))
+    me = bpy.data.meshes.new("Pavimento")
+    f, z = FLOOR, -0.010
+    me.from_pydata([(-f, -f, z), (f, -f, z), (f, f, z), (-f, f, z)], [], [(0, 1, 2, 3)])
+    me.uv_layers.new().data.foreach_set("uv", [0, 0, 1, 0, 1, 1, 0, 1])
+    me.materials.append(bpy.data.materials["PAVIMENTO"])
+    floor = bpy.data.objects.new("Pavimento", me)
+    bpy.context.scene.collection.objects.link(floor)
 
-    look("ZOCCOLO", tex, color=(0.86, 0.85, 0.82), roughness=0.45, single=True)
-    b.mats.append("ZOCCOLO")
-    panel((-h, h, z), (h, h, z), (0, -1, 0), 0.09, 0.015)
-    panel((h, h, z), (h, -h, z), (-1, 0, 0), 0.09, 0.015)
-    panel((h, -h, z), (-h, -h, z), (0, 1, 0), 0.09, 0.015)
-    panel((-h, -h, z), (-h, h, z), (1, 0, 0), 0.09, 0.015)
-    f = 0.055
-    for c, s in (((y0, (z0 + z1) / 2), (f, z1 - z0 + f)), ((y1, (z0 + z1) / 2), (f, z1 - z0 + f)), (((y0 + y1) / 2, (z0 + z1) / 2), (f, z1 - z0)),
-                 (((y0 + y1) / 2, z0), (y1 - y0, f)), (((y0 + y1) / 2, z1), (y1 - y0, f))):
-        b.box("stanza", "LEGNO_BIANCO", (-h - 0.04, c[0], c[1]), (0.09, s[0], s[1]), 0.006, 1, only=(1, 0, 0))
-    b.box("stanza", "LEGNO_BIANCO", (-h + 0.05, (y0 + y1) / 2, z0 - 0.03), (0.18, y1 - y0 + 0.16, 0.035), 0.006, 1, only=(1, 0, 0))
-    # Un quadro semplice, lontano dalla zona degli esercizi.
-    b.box("stanza", "LEGNO_BIANCO", (1.55, h - 0.012, 1.62), (0.52, 0.024, 0.70), 0.004, 1, only=(0, -1, 0))
-    b.quad("stanza", "QUADRO", ((1.34, h - 0.026, 1.32), (1.76, h - 0.026, 1.32), (1.76, h - 0.026, 1.92), (1.34, h - 0.026, 1.92)))
-    return b.done(rig)
+    # Parete: guarda verso -Y, angoli tondi in alto, si vede solo da davanti.
+    b = Builder("Parete", ["PARETE"])
+    w, h, k = 1.15, 2.25, 0.16
+    ring = [(-w, 0, -0.010), (w, 0, -0.010)]
+    for cx, a0 in ((w - k, 0), (k - w, 90)):
+        ring += [(cx + k * math.cos(math.radians(a0 + t)), 0, h - k + k * math.sin(math.radians(a0 + t))) for t in range(0, 91, 6)]
+    b.quad("muro", "PARETE", ring)
+    return [floor, b.done(rig)]
 
 
-def chair(rig, path):
-    before = set(bpy.data.objects)
-    bpy.ops.import_scene.gltf(filepath=path)
-    new = [o for o in bpy.data.objects if o not in before]
-    mesh = [o for o in new if o.type == "MESH"]
-    bpy.ops.object.select_all(action="DESELECT")
-    for o in mesh:
-        o.select_set(True)
-    bpy.context.view_layer.objects.active = mesh[0]
-    if len(mesh) > 1:
-        bpy.ops.object.join()
-    o = mesh[0]
-    me = o.data
-    me.transform(o.matrix_world)
-    o.parent = None
-    o.matrix_world.identity()
-    for x in new:
-        if x is not o and x.name in bpy.data.objects:
-            bpy.data.objects.remove(x)
-    top = max(v.co.z for v in me.vertices)
-    back = sum((v.co for v in me.vertices if v.co.z > top * 0.8), Vector()) / max(1, sum(1 for v in me.vertices if v.co.z > top * 0.8))
-    yaw = math.atan2(back.x, back.y)  # lo schienale deve stare verso +Y
-    me.transform(Matrix.Rotation(yaw, 4, "Z"))
-    hit = o.ray_cast(Vector((0, 0, 3)), Vector((0, 0, -1)))
-    seat = hit[1].z
-    me.transform(Matrix.Scale(0.45 / seat, 4))
-    top = max(v.co.z for v in me.vertices)
-    for v in me.vertices:  # schienale basso: deve finire sotto le scapole
-        if v.co.z > 0.46:
-            v.co.z = 0.46 + (v.co.z - 0.46) * (0.865 - 0.46) / (top - 0.46)
-    face = o.ray_cast(Vector((0, -0.05, 0.74)), Vector((0, 1, 0)))
-    y = face[1].y if face[0] else max(v.co.y for v in me.vertices) - 0.04
-    me.transform(Matrix.Translation((0, 0.085 - y, 0)))
-    xs, ys = [v.co.x for v in me.vertices], [v.co.y for v in me.vertices]
-    print("SEDIA seduta", round(seat, 3), "schienale colpito", face[0], "ingombro", round(max(xs) - min(xs), 2), round(min(ys), 2), round(max(ys), 2))
-    o.name = me.name = "Sedia"
-    me.materials[0].name = "SEDIA"
-    o.vertex_groups.clear()
-    dress(o, rig)
-    o.vertex_groups["sedia"].add(range(len(me.vertices)), 1.0, "REPLACE")
-    return o
+def chair(b):
+    """Sedia semplice e stabile: seduta a 45 cm, schienale curvo che finisce a meta' schiena."""
+    def tube(p, q, r0, r1):
+        d = Vector(q) - Vector(p)
+        M = Matrix.Translation((Vector(p) + Vector(q)) / 2) @ d.to_track_quat("Z", "Y").to_matrix().to_4x4()
+        c = bmesh.ops.create_cone(b.bm, cap_ends=True, segments=24, radius1=r0, radius2=r1, depth=d.length, matrix=M)
+        b.finish(c["verts"], "sedia", "METALLO", smooth=True)
+
+    b.box("sedia", "ROVERE", (0, -0.015, 0.439), (0.43, 0.41, 0.022), 0.010, 4)
+    for x in (-1, 1):
+        tube((x * 0.175, -0.175, 0.430), (x * 0.205, -0.205, -0.008), 0.015, 0.011)
+        tube((x * 0.170, 0.150, 0.430), (x * 0.200, 0.215, -0.008), 0.015, 0.011)
+        tube((x * 0.170, 0.150, 0.430), (x * 0.172, 0.118, 0.800), 0.013, 0.011)
+        tube((x * 0.171, -0.160, 0.418), (x * 0.171, 0.150, 0.418), 0.010, 0.010)
+    # Schienale: una tavola piegata a vapore.
+    n, w, z0, z1, t = 28, 0.205, 0.650, 0.852, 0.013
+    verts = []
+    for side in (0, 1):
+        for z in np.linspace(z0, z1, 13):
+            row = []
+            for u in np.linspace(-1, 1, n + 1):
+                k = (z - z0) / (z1 - z0) * 2 - 1
+                edge = max(0.0, 1 - max(0.0, (abs(u) ** 6 + abs(k) ** 6) - 0.55) / 0.9)
+                y = 0.093 + 0.055 * (k + 1) * 0.12 - 0.030 * u * u + (t if side else 0) + (0.5 - side) * t * (1 - edge)
+                row.append(b.bm.verts.new((u * w * (1 - 0.03 * abs(k) ** 6), y, z0 + (z - z0) * (1 - 0.0) + 0.0 * u)))
+            verts.append(row)
+    m = 13
+    for g in (0, m):
+        for i in range(m - 1):
+            for j in range(n):
+                q = (verts[g + i][j], verts[g + i][j + 1], verts[g + i + 1][j + 1], verts[g + i + 1][j])
+                b.bm.faces.new(q if g == 0 else q[::-1])
+    for i in range(m - 1):
+        for j in (0, n):
+            q = (verts[i][j], verts[i + 1][j], verts[m + i + 1][j], verts[m + i][j])
+            b.bm.faces.new(q if j == 0 else q[::-1])
+    for j in range(n):
+        for i in (0, m - 1):
+            q = (verts[i][j], verts[m + i][j], verts[m + i][j + 1], verts[i][j + 1])
+            b.bm.faces.new(q if i == 0 else q[::-1])
+    b.finish([v for r in verts for v in r], "sedia", "ROVERE", smooth=True)
 
 
 def objects(rig, tex):
@@ -195,13 +190,14 @@ def objects(rig, tex):
     look("METALLO", tex, color=(0.05, 0.05, 0.055), roughness=0.45)
     look("TAPPETO", tex, color=(0.16, 0.24, 0.29), roughness=0.95)
     look("FODERA", tex, color=(0.72, 0.67, 0.58), roughness=0.95)
-    look("GOMMA", tex, color=(0.80, 0.62, 0.10), roughness=0.6)
-    b = Builder("Oggetti", ["ROVERE", "METALLO", "TAPPETO", "FODERA", "GOMMA"])
+    look("ELASTICO", tex, color=(0.02, 0.33, 0.36), roughness=0.5)
+    b = Builder("Oggetti", ["ROVERE", "METALLO", "TAPPETO", "FODERA", "ELASTICO"])
     b.box("tavolo", "ROVERE", (0, 0, 0.722), (1.35, 0.72, 0.036), 0.007, 3)
     for x in (-0.60, 0.60):
         for y in (-0.29, 0.29):
             b.box("tavolo", "METALLO", (x, y, 0.352), (0.045, 0.045, 0.704), 0.005, 2)
         b.box("tavolo", "METALLO", (x, 0, 0.685), (0.035, 0.56, 0.035), 0.004, 1)
+    chair(b)
     # Tappetino con angoli arrotondati: la superficie e' a quota zero.
     r = bmesh.ops.create_circle(b.bm, cap_ends=True, segments=48, radius=0.06)
     for v in r["verts"]:
@@ -227,9 +223,9 @@ def objects(rig, tex):
     b.finish(vs, "cuscino", "FODERA", smooth=True)
     for n in ("elastico_a", "elastico_b"):
         r = bmesh.ops.create_cone(b.bm, cap_ends=True, segments=14, radius1=1, radius2=1, depth=1, matrix=Matrix.Translation((0, 0, 0.5)))
-        b.finish(r["verts"], n, "GOMMA", smooth=True)
+        b.finish(r["verts"], n, "ELASTICO", smooth=True)
     return b.done(rig)
 
 
-def build(rig, tex, chair_path):
-    return [room(rig, tex), objects(rig, tex), chair(rig, chair_path)]
+def build(rig, tex):
+    return [*studio(rig, tex), objects(rig, tex)]

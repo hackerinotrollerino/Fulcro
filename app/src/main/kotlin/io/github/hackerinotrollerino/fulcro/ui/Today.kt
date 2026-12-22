@@ -44,8 +44,12 @@ import io.github.hackerinotrollerino.fulcro.AppModel
 import io.github.hackerinotrollerino.fulcro.core.AppData
 import io.github.hackerinotrollerino.fulcro.core.Dose
 import io.github.hackerinotrollerino.fulcro.core.Exercise
+import io.github.hackerinotrollerino.fulcro.core.Load
 import io.github.hackerinotrollerino.fulcro.core.Plan
 import io.github.hackerinotrollerino.fulcro.core.PlannedExercise
+import io.github.hackerinotrollerino.fulcro.core.Vitality
+import io.github.hackerinotrollerino.fulcro.core.Work
+import io.github.hackerinotrollerino.fulcro.core.work
 import io.github.hackerinotrollerino.fulcro.dati.Health
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -56,9 +60,10 @@ private val dayFormat = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ITALIA
 private val feelings = listOf("Molto stanco", "Stanco", "Normale", "Bene", "Ottimo")
 private val durations = listOf(10, 15, 25, 35, 45)
 private const val SALUTE = "salute"
+private const val AVVISI = "avvisi"
 
 @Composable
-fun TodayScreen(model: AppModel, padding: PaddingValues, onOpen: (Exercise) -> Unit, onTest: () -> Unit) {
+fun TodayScreen(model: AppModel, padding: PaddingValues, onOpen: (Exercise) -> Unit, onHealth: () -> Unit, onTest: () -> Unit) {
     val d = model.data
     val today = model.today
     val plan = remember(d, today) { d.plan(today) }
@@ -68,12 +73,13 @@ fun TodayScreen(model: AppModel, padding: PaddingValues, onOpen: (Exercise) -> U
     val coverGone by remember { derivedStateOf { list.firstVisibleItemIndex > 1 } }
     Box(Modifier.fillMaxSize()) {
         Page("Oggi", padding, today.format(dayFormat).replaceFirstChar(Char::uppercase), list, bottom = 112.dp) {
-            item("settimana") { Panel { WeekStrip(today, remember(d.sessions) { d.sessions.filter { it.counts }.map { it.date }.toSet() }) } }
+            item("settimana") { HealthCard(d, today, onHealth) }
             when (plan) {
                 is Plan.Blocked -> item("pausa") { Blocked(plan, model::clearSymptoms) }
                 is Plan.Session -> {
                     item("copertina") { Cover(d, today, plan, done) { model.start(plan) } }
                     if (d.testDate == null) item("test") { Invite("Prima volta? Fai il test", "8 prove, circa 10 minuti: decide da che livello parti.", "Inizia il test", onTest) }
+                    else if (d.reminders.on && !model.nudged && AVVISI !in d.hidden) item("avvisi") { Invite("Ti ricordo io quando allenarti?", "Un avviso al giorno all'ora giusta, e mai se ti sei già allenato.", "Sì, avvisami", askToNotify(model)) { model.hide(AVVISI) } }
                     else if (model.healthAvailable && model.healthGranted.isEmpty() && SALUTE !in d.hidden) item("salute") { ConnectHealth(model) }
                     item("adatta") {
                         Group("Adatta la sessione") {
@@ -110,6 +116,8 @@ fun TodayScreen(model: AppModel, padding: PaddingValues, onOpen: (Exercise) -> U
 @Composable
 private fun Cover(d: AppData, today: LocalDate, plan: Plan.Session, done: Boolean, onStart: () -> Unit) = Panel(color = if (done) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.primaryContainer) {
     val chip = MaterialTheme.colorScheme.surfaceBright.copy(alpha = 0.6f)
+    // Dopo una giornata dura non si propone di guadagnare ancora: il resto lo fa il riposo.
+    val gain = remember(d, today) { if (done && d.work(today).load == Load.DURA) 0 else Vitality.of(d, today).gain(plan) }
     if (done) {
         val minutes = d.sessions.filter { it.date == today }.sumOf { it.minutes }.coerceAtLeast(1)
         Text("Fatto per oggi", style = MaterialTheme.typography.headlineMediumEmphasized)
@@ -118,6 +126,8 @@ private fun Cover(d: AppData, today: LocalDate, plan: Plan.Session, done: Boolea
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Tag("${(plan.seconds + 30) / 60} minuti", Segni.Cronometro, chip)
         Tag(n(plan.items.size, "esercizio", "esercizi"), Segni.Manubrio, chip)
+        Tag(remember(plan) { Work.of(plan).load.label }, Segni.Sforzo, chip)
+        if (gain > 0) Tag("Salute +$gain", Segni.Tendenza, chip)
     }
     plan.policy.notes.forEach { Note(it) }
     BigButton(if (done) "Allenati ancora" else "Inizia", Modifier.fillMaxWidth(), Segni.Avvia, 72.dp, onClick = onStart)
