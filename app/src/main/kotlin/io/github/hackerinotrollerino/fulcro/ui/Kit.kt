@@ -182,12 +182,14 @@ class GroupScope {
         }
     }
 
-    fun custom(leading: @Composable (() -> Unit)?, detail: String?, onClick: (() -> Unit)?, trailing: @Composable (() -> Unit)?, content: @Composable () -> Unit) {
+    /** [over]: una riga piccola sopra il titolo. [on]: la riga scelta, evidenziata. */
+    fun custom(leading: @Composable (() -> Unit)?, detail: String?, onClick: (() -> Unit)?, trailing: @Composable (() -> Unit)?, over: String? = null, on: Boolean = false, content: @Composable () -> Unit) {
         rows += { shapes ->
-            val colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceBright)
+            val colors = ListItemDefaults.segmentedColors(containerColor = if (on) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceBright)
             val support: @Composable (() -> Unit)? = detail?.let { { Text(it) } }
-            if (onClick != null) SegmentedListItem(onClick = onClick, shapes = shapes, leadingContent = leading, trailingContent = trailing, supportingContent = support, verticalAlignment = Alignment.CenterVertically, colors = colors, content = content)
-            else SegmentedListItem(shapes, leadingContent = leading, trailingContent = trailing, supportingContent = support, verticalAlignment = Alignment.CenterVertically, colors = colors, content = content)
+            val above: @Composable (() -> Unit)? = over?.let { { Text(it) } }
+            if (onClick != null) SegmentedListItem(onClick = onClick, shapes = shapes, leadingContent = leading, trailingContent = trailing, overlineContent = above, supportingContent = support, verticalAlignment = Alignment.CenterVertically, colors = colors, content = content)
+            else SegmentedListItem(shapes, leadingContent = leading, trailingContent = trailing, overlineContent = above, supportingContent = support, verticalAlignment = Alignment.CenterVertically, colors = colors, content = content)
         }
     }
 

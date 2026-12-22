@@ -14,6 +14,7 @@ import android.view.TextureView
 import android.view.VelocityTracker
 import android.view.ViewConfiguration
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.google.android.filament.Camera
@@ -33,17 +34,23 @@ import com.google.android.filament.gltfio.AssetLoader
 import com.google.android.filament.gltfio.ResourceLoader
 import com.google.android.filament.gltfio.UbershaderProvider
 import com.google.android.filament.utils.Utils
+import io.github.hackerinotrollerino.fulcro.core.Limb
 import io.github.hackerinotrollerino.fulcro.core.Plate
+import io.github.hackerinotrollerino.fulcro.core.Side
 import java.nio.ByteBuffer
 import kotlin.math.IEEErem
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.math.tan
 
-/** Cosa mostrare: l'animazione, i muscoli accesi, e se il corpo sta fermo e gira soltanto. */
-data class Look(val clip: String, val tints: Map<Plate, Int>, val still: Boolean = false)
+/** Cosa mostrare: l'animazione, i muscoli accesi, il lato per quelli che lavorano da una parte sola, e se il corpo sta fermo e gira soltanto. */
+data class Look(val clip: String, val tints: Map<Plate, Int>, val sides: Map<Plate, Side> = emptyMap(), val still: Boolean = false)
+
+/** Dove si trova un muscolo sullo schermo, in pixel, e se si vede. */
+data class Mark(val x: Float, val y: Float, val seen: Boolean)
 
 /** I colori del palco, presi dal tema: il pavimento sfuma nella schermata, che si vede dietro. */
 data class Paint(val floor: Int, val wall: Int, val mat: Int, val band: Int)
@@ -57,6 +64,25 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
     /** Vero quando la scena dell'esercizio richiesto e' davvero sullo schermo. */
     var ready by mutableStateOf(false)
         private set
+
+    /** Vero: il movimento prosegue fino alla posa più riconoscibile e lì si ferma, per guardare i muscoli. */
+    var hold = false
+
+    /** I muscoli da indicare, un punto per gruppo, e dove si trovano a ogni fotogramma. */
+    var marked: List<Set<Plate>> = emptyList()
+        set(value) { if (value != field) { field = value; marks = emptyList() } }
+    var marks by mutableStateOf(emptyList<Mark>())
+        private set
+
+    /** Cresce ogni volta che corpo e vista si fermano: è il momento di sistemare le etichette. Vale 0 mentre si muovono. */
+    var settled by mutableIntStateOf(0)
+        private set
+    private var calm = 0
+
+    /** I muscoli verso cui girare la vista appena il corpo è in posa, con quanto conta ognuno. */
+    private var wish: Map<Set<Plate>, Float>? = null
+    /** Gli stessi, finché la vista resta quella scelta da sola: se il palco viene riagganciato, torna a cercarla. */
+    private var faced: Map<Set<Plate>, Float>? = null
 
     /** Pixel in alto e in basso coperti da comandi: il corpo si centra nello spazio che resta. */
     var coveredTop = 0
@@ -95,6 +121,7 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
         }
     }
     private val glow = Glow(context, asset.instance.materialInstances)
+    private val body = Body(context, asset, engine)
     private val animator = asset.instance.animator
     private val clips = (0 until animator.animationCount).associateBy { animator.getAnimationName(it) }
 
@@ -114,10 +141,17 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
     private var spin = 0f
     /** Vista verso cui la camera sta tornando da sola. */
     private var goal: FloatArray? = null
+    /** Da dove guarda la camera, e la distanza a cui sta. */
+    private val eye = FloatArray(3)
+    /** Il punto che la camera guarda, e quello verso cui si sta spostando. */
+    private val center = FloatArray(3)
+    private var goalCenter = FloatArray(3)
+    /** Il muscolo in primo piano: la camera lo segue mentre il corpo si muove. */
+    private var close: FloatArray? = null
 
     private val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(detector: ScaleGestureDetector): Boolean {
-            zoom = (zoom / detector.scaleFactor).coerceIn(0.45f, 1.2f)
+            zoom = (zoom / detector.scaleFactor).coerceIn(0.3f, 1.2f)
             return true
         }
     })
@@ -192,9 +226,11 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
         if (look == wanted) return
         val first = wanted?.clip != look.clip
         wanted = look
+        if (!first) return glow.aim(look.tints, look.sides, false)
         clip = clips.getValue(look.clip)
         time = 0f
         framing = Views.of(context, look.clip)
+        faced = null
         startView()
         // La luce da studio sta sempre nello stesso posto rispetto a chi guarda.
         val a = Math.toRadians(yaw.toDouble())
@@ -204,8 +240,8 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
             (x * cos(a) + z * sin(a)).toFloat(), -0.74f, (-x * sin(a) + z * cos(a)).toFloat(),
         )
         ambient.turn(yaw)
-        glow.aim(look.tints, first)
-        if (first && drawn == 0) ready = false
+        glow.aim(look.tints, look.sides, true)
+        if (drawn == 0) ready = false
     }
 
     /** Colora il palco con i colori del tema. */
@@ -237,17 +273,109 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
         zoom = 1f
         spin = 0f
         goal = null
+        close = null
+        wish = faced
+        framing.center.copyInto(center)
     }
 
     /** Torna con un movimento morbido all'inquadratura di partenza. */
     fun resetView() {
         spin = 0f
+        close = null
+        faced = null
+        goalCenter = framing.center
         goal = floatArrayOf(framing.yaw, 14f, 1f)
     }
+
+    /** Gira da sola dove i muscoli si vedono meglio. I numeri dicono quanto conta ognuno. */
+    fun face(muscles: Map<Set<Plate>, Float>) { wish = muscles; faced = muscles }
+
+    /** Prova tutte le viste attorno al corpo. A parità sceglie quella più vicina all'inquadratura dell'esercizio. */
+    private fun seek(muscles: Map<Set<Plate>, Float>): FloatArray {
+        spin = 0f
+        val total = muscles.values.sum()
+        val sides = wanted!!.sides
+        var best = -9f
+        var view = floatArrayOf(framing.yaw, 14f, 1f)
+        for (p in listOf(4f, 14f, 30f, 50f)) for (i in 0 until 24) {
+            val y = framing.yaw + i * 15f
+            val d = toward(y, p)
+            val seen = muscles.entries.sumOf { (plates, weight) -> (body.best(plates, d, sides).second.let { if (it > 0f) 0.2f + 0.8f * it else 0f } * weight).toDouble() }.toFloat() / total
+            val turn = cos(Math.toRadians((y - framing.yaw).toDouble())).toFloat()
+            val score = seen + 0.24f * abs(turn) + 0.04f * turn - 0.003f * abs(p - 14f)
+            if (score > best) { best = score; view = floatArrayOf(y, p, 1f) }
+        }
+        close = muscles.keys.singleOrNull()?.let { body.best(it, toward(view[0], view[1]), sides).first }
+        view[2] = fit(view[0], view[1])
+        return view
+    }
+
+    /** Avvicina la camera: tutto il corpo com'è in questa posa, con lo spazio per i nomi attorno, oppure il primo piano di un punto. */
+    private fun fit(yaw: Float, pitch: Float): Float {
+        val half = tan(Math.toRadians(FOV / 2.0)).toFloat()
+        val free = (height - coveredTop - coveredBottom).coerceAtLeast(height / 3).toFloat() / height
+        close?.let { goalCenter = it; return CLOSE / (half * free) / reach() }
+        val back = toward(yaw, pitch)
+        val side = floatArrayOf(back[2], 0f, -back[0]).unit()
+        val up = floatArrayOf(back[1] * side[2] - back[2] * side[1], back[2] * side[0] - back[0] * side[2], back[0] * side[1] - back[1] * side[0])
+        // I limiti del corpo in larghezza e in altezza, visti da qui.
+        val box = floatArrayOf(9f, -9f, 9f, -9f)
+        for ((a, b, r) in body.tubes()) for (p in listOf(a, b)) {
+            val x = p[0] * side[0] + p[1] * side[1] + p[2] * side[2]
+            val y = p[0] * up[0] + p[1] * up[1] + p[2] * up[2]
+            box[0] = minOf(box[0], x - r); box[1] = maxOf(box[1], x + r); box[2] = minOf(box[2], y - r); box[3] = maxOf(box[3], y + r)
+        }
+        val (x, y) = (box[0] + box[1]) / 2 to (box[2] + box[3]) / 2
+        val depth = framing.center.let { it[0] * back[0] + it[1] * back[1] + it[2] * back[2] }
+        goalCenter = FloatArray(3) { side[it] * x + up[it] * y + back[it] * depth }
+        val wide = (box[1] - box[0]) / 2
+        val tall = (box[3] - box[2]) / 2
+        // Chi è disteso lascia posto sopra e sotto, chi è in piedi ai lati.
+        return (maxOf(wide / (half * width / height * 0.90f), tall / (half * free * if (tall > wide) 0.94f else 0.62f)) + 0.15f) / reach()
+    }
+
+    private fun toward(yaw: Float, pitch: Float): FloatArray {
+        val y = Math.toRadians(yaw.toDouble())
+        val p = Math.toRadians(pitch.toDouble())
+        return floatArrayOf((sin(y) * cos(p)).toFloat(), sin(p).toFloat(), (cos(y) * cos(p)).toFloat())
+    }
+
+    private fun mark(still: Boolean) {
+        if (marked.isEmpty()) { if (settled != 0) settled = 0; return }
+        marks = marked.map { plates ->
+            val (at, sight) = body.best(plates, toward(yaw, pitch), wanted!!.sides)
+            val (x, y) = project(at)
+            Mark(x, y, sight > 0f)
+        }
+        val quiet = still && goal == null && wish == null && spin == 0f && !turning
+        if (!quiet) settled = 0 else if (settled == 0) settled = ++calm
+    }
+
+    /** Il corpo sullo schermo a grandi linee: le etichette gli stanno attorno. */
+    fun limbs(): List<Limb> = body.tubes().map { (a, b, r) ->
+        val (x0, y0, k0) = project(a)
+        val (x1, y1, k1) = project(b)
+        Limb(x0, y0, x1, y1, r * (k0 + k1) / 2)
+    }
+
+    /** Da metri a pixel: x, y e quanti pixel è largo un metro a quella distanza. */
+    private fun project(p: FloatArray): FloatArray {
+        val c = center
+        val f = floatArrayOf(c[0] - eye[0], c[1] - eye[1], c[2] - eye[2]).unit()
+        val r = floatArrayOf(-f[2], 0f, f[0]).unit()
+        val u = floatArrayOf(r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0])
+        val v = floatArrayOf(p[0] - eye[0], p[1] - eye[1], p[2] - eye[2])
+        fun dot(a: FloatArray) = a[0] * v[0] + a[1] * v[1] + a[2] * v[2]
+        val scale = height / 2f / (tan(Math.toRadians(FOV / 2.0)).toFloat() * dot(f).coerceAtLeast(0.05f))
+        return floatArrayOf(width / 2f + dot(r) * scale, height / 2f - dot(u) * scale - (coveredBottom - coveredTop) / 2f, scale)
+    }
+
+    private fun FloatArray.unit() = also { val n = sqrt(it[0] * it[0] + it[1] * it[1] + it[2] * it[2]); for (i in 0..2) it[i] /= n }
 
     /** Mezzo giro: davanti e dietro. */
     fun flip() {
         spin = 0f
+        goalCenter = framing.center
         val half = Math.round(yaw / 180f) + 1
         goal = floatArrayOf(half * 180f, 4f, 1f)
     }
@@ -285,17 +413,36 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
         // Ogni comando mandato al motore senza poi disegnare resta in coda, e la coda piena fa cadere l'app.
         val target = swapChain
         if (wanted == null || target == null || !ui.isReadyToRender) return
-        if (playing && wanted?.still != true) time = (time + delta * speed) % animator.getAnimationDuration(clip)
+        val length = animator.getAnimationDuration(clip)
+        val posed = hold && time == framing.pose
+        if (hold) {
+            // Verso la posa per la strada più corta, avanti o indietro, in mezzo secondo.
+            val left = (framing.pose - time).IEEErem(length)
+            time = if (abs(left) < 0.01f) framing.pose else (time + left * (1 - exp(-7f * delta)) + length) % length
+        } else if (playing && wanted?.still != true) time = (time + delta * speed) % length
+        wish?.let {
+            // La vista si sceglie sulla posa d'arrivo, così camera e corpo si muovono insieme.
+            pose(if (hold) framing.pose else time)
+            body.refresh(it.keys.flatten().toSet())
+            goal = seek(it)
+            wish = null
+        }
         move(delta)
         glow.step(delta)
-        animator.applyAnimation(clip, time)
-        animator.updateBoneMatrices()
+        pose(time)
+        if (marked.isNotEmpty()) body.refresh(marked.flatten().toSet())
         aim()
+        mark(posed || !hold)
         if (renderer.beginFrame(target, now)) {
             renderer.render(view)
             renderer.endFrame()
             drawn++
         } else engine.flush()
+    }
+
+    private fun pose(at: Float) {
+        animator.applyAnimation(clip, at)
+        animator.updateBoneMatrices()
     }
 
     /** Compila tutti i programmi grafici e solo dopo mette in scena il robot: farlo al primo fotogramma blocca la schermata. */
@@ -317,8 +464,10 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
             yaw += turn * k
             pitch += (p - pitch) * k
             zoom += (z - zoom) * k
-            if (abs(turn) < 0.2f && abs(p - pitch) < 0.2f && abs(z - zoom) < 0.005f) goal = null
+            for (i in 0..2) center[i] += (goalCenter[i] - center[i]) * k
+            if (abs(turn) < 0.2f && abs(p - pitch) < 0.2f && abs(z - zoom) < 0.003f && (0..2).all { abs(goalCenter[it] - center[it]) < 0.003f }) goal = null
         }
+        if (goal == null) close?.let { for (i in 0..2) center[i] += (it[i] - center[i]) * (1 - exp(-7f * delta)) }
         if (!turning && spin != 0f) {
             yaw += spin * delta
             spin *= exp(-4f * delta)
@@ -326,21 +475,30 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
         }
     }
 
-    private fun aim() {
+    /** La distanza che inquadra tutto il movimento dell'esercizio, senza ingrandimento. */
+    private fun reach(): Float {
         val aspect = if (height > 0) width.toFloat() / height else 1f
         val free = if (height > 0) (height - coveredTop - coveredBottom).coerceAtLeast(height / 3).toFloat() / height else 1f
-        camera.setShift(0.0, if (height > 0) (coveredBottom - coveredTop).toDouble() / height else 0.0)
         val half = tan(Math.toRadians(FOV / 2.0)).toFloat()
-        val y = Math.toRadians(yaw.toDouble())
         // Distanza misurata sulla vista iniziale: inclinando la camera il corpo non si allontana.
         val p0 = Math.toRadians(if (wanted?.still == true) 4.0 else 14.0)
         // Chi si alza di solito non è anche disteso: della larghezza conta solo una parte.
         val tall = framing.tall * cos(p0).toFloat() + framing.wide * sin(p0).toFloat() * 0.5f
-        val distance = (maxOf(framing.wide / (half * aspect), tall * 1.08f / (half * free)) + framing.wide * 0.4f) * zoom
+        return maxOf(framing.wide / (half * aspect), tall * 1.08f / (half * free)) + framing.wide * 0.4f
+    }
+
+    private fun aim() {
+        // Metà della differenza fra i margini, in frazione dell'altezza intera.
+        camera.setShift(0.0, if (height > 0) (coveredBottom - coveredTop) / 2.0 / height else 0.0)
+        val distance = reach() * zoom
+        val y = Math.toRadians(yaw.toDouble())
         val p = Math.toRadians(pitch.toDouble())
-        val c = framing.center
+        val c = center
+        eye[0] = (c[0] + distance * sin(y) * cos(p)).toFloat()
+        eye[1] = (c[1] + distance * sin(p)).toFloat()
+        eye[2] = (c[2] + distance * cos(y) * cos(p)).toFloat()
         camera.lookAt(
-            c[0] + distance * sin(y) * cos(p), c[1] + distance * sin(p), c[2] + distance * cos(y) * cos(p),
+            eye[0].toDouble(), eye[1].toDouble(), eye[2].toDouble(),
             c[0].toDouble(), c[1].toDouble(), c[2].toDouble(), 0.0, 1.0, 0.0,
         )
     }
@@ -412,6 +570,8 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
 
     private companion object {
         const val FOV = 32f
+        /** Mezza altezza del primo piano su un muscolo, in metri. */
+        const val CLOSE = 0.40f
         const val VARIANTS = Variant.DIRECTIONAL_LIGHTING or Variant.SHADOW_RECEIVER or Variant.SKINNING
 
         init { Utils.init() }

@@ -31,7 +31,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.viewinterop.AndroidView
+import io.github.hackerinotrollerino.fulcro.core.Anatomy
 import io.github.hackerinotrollerino.fulcro.core.Exercise
+import io.github.hackerinotrollerino.fulcro.core.Plate
 import io.github.hackerinotrollerino.fulcro.scena.Glow
 import io.github.hackerinotrollerino.fulcro.scena.Look
 import io.github.hackerinotrollerino.fulcro.scena.Paint
@@ -66,19 +68,20 @@ val LocalStage = staticCompositionLocalOf<Lazy<Stage>> { error("Palco non dispon
 
 /** La dimostrazione di un esercizio. Finché la scena non è pronta mostra la miniatura. */
 @Composable
-fun StageView(exercise: Exercise, modifier: Modifier = Modifier, playing: Boolean = true, speed: Float = 1f, covered: PaddingValues = PaddingValues(), onTurn: (() -> Unit)? = null) =
-    StageView(remember(exercise.id) { Look(exercise.id, Glow.of(exercise)) }, "Dimostrazione 3D: ${exercise.name}. Trascina per girare intorno.", modifier, playing, speed, covered, onTurn) { Thumbnail(exercise, Modifier.fillMaxSize()) }
+fun StageView(
+    exercise: Exercise, modifier: Modifier = Modifier, playing: Boolean = true, speed: Float = 1f, covered: PaddingValues = PaddingValues(), hold: Boolean = false, only: Set<Plate>? = null, onTurn: (() -> Unit)? = null,
+) = StageView(remember(exercise.id, only, hold) { Look(exercise.id, Glow.of(exercise, only), Anatomy.sides(exercise.id, hold)) }, "Dimostrazione 3D: ${exercise.name}. Trascina per girare intorno.", modifier, playing, speed, covered, hold, onTurn) { Thumbnail(exercise, Modifier.fillMaxSize()) }
 
-/** [covered] è lo spazio in alto e in basso occupato dai comandi, oltre alla barra di stato. */
+/** [hold] ferma il movimento nella posa più riconoscibile. [covered] è lo spazio in alto e in basso occupato dai comandi, oltre alla barra di stato. */
 @Composable
-fun StageView(look: Look, label: String, modifier: Modifier = Modifier, playing: Boolean = true, speed: Float = 1f, covered: PaddingValues = PaddingValues(), onTurn: (() -> Unit)? = null, waiting: @Composable () -> Unit = {}) {
+fun StageView(look: Look, label: String, modifier: Modifier = Modifier, playing: Boolean = true, speed: Float = 1f, covered: PaddingValues = PaddingValues(), hold: Boolean = false, onTurn: (() -> Unit)? = null, waiting: @Composable () -> Unit = {}) {
     val stage = LocalStage.current.value
     val (top, bottom) = with(LocalDensity.current) { covered.calculateTopPadding().roundToPx() to covered.calculateBottomPadding().roundToPx() }
     val paint = paint()
     Box(modifier.background(backdrop)) {
         AndroidView(
             factory = { stage.also { (it.parent as? ViewGroup)?.removeView(it) } },
-            update = { it.dress(paint); it.show(look); it.playing = playing; it.speed = speed; it.onTurn = onTurn; it.coveredTop = top; it.coveredBottom = bottom },
+            update = { it.dress(paint); it.show(look); it.playing = playing; it.hold = hold; it.speed = speed; it.onTurn = onTurn; it.coveredTop = top; it.coveredBottom = bottom },
             modifier = Modifier.fillMaxSize().semantics { contentDescription = label },
         )
         AnimatedVisibility(!stage.ready, enter = EnterTransition.None, exit = fadeOut(tween(280))) { waiting() }

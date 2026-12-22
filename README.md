@@ -4,6 +4,7 @@ App Android personale per allenarsi in casa, a corpo libero o con oggetti comuni
 
 - 39 esercizi, dalle flessioni ai burpee, con un robot 3D ruotabile che mostra ogni posizione e accende i muscoli al lavoro
 - Test iniziale che decide il livello di partenza, poi varianti sempre più impegnative
+- Per ogni esercizio: a cosa serve, dove si sente, cosa fanno muscoli e articolazioni, con i nomi indicati sul robot e il primo piano di ogni muscolo
 - Sessione del giorno scelta in base a tempo, recupero, sonno e punti deboli
 - Voce guida: esercizio, cambio lato e ultimi secondi, senza guardare lo schermo
 - Battito dal vivo dall'orologio, collegato a ogni serie, con avviso al polso oltre un limite facoltativo

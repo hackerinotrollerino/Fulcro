@@ -21,4 +21,12 @@ class AnatomyTest {
         assertEquals(pieces.size, pieces.toSet().size)
         assertTrue(Muscle.entries.all { m -> Plate.entries.any { it.group == m } })
     }
+
+    @Test fun `il lato che lavora riguarda muscoli accesi e gli esercizi per lato ce l'hanno`() {
+        for (e in Catalog.all) {
+            val sides = Anatomy.sides(e.id, posed = true)
+            assertTrue("${e.id}: ${sides.keys - Anatomy.of(e.id).all}", Anatomy.of(e.id).all.containsAll(sides.keys))
+            if (e.dose.perSide) assertTrue("${e.id}: quale lato lavora?", sides.isNotEmpty())
+        }
+    }
 }

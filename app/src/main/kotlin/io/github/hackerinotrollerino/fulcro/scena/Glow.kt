@@ -7,7 +7,9 @@ import com.google.android.filament.MaterialInstance
 import io.github.hackerinotrollerino.fulcro.core.Anatomy
 import io.github.hackerinotrollerino.fulcro.core.Exercise
 import io.github.hackerinotrollerino.fulcro.core.Muscle
+import io.github.hackerinotrollerino.fulcro.core.Part
 import io.github.hackerinotrollerino.fulcro.core.Plate
+import io.github.hackerinotrollerino.fulcro.core.Side
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.pow
@@ -20,15 +22,20 @@ class Glow(context: Context, materials: Array<MaterialInstance>) {
 
     private val pieces: Map<String, Piece> = run {
         val json = JSONObject(context.assets.open("piastre.json").bufferedReader().use { it.readText() })
-        materials.filter { json.has(it.name) }.associate { skin ->
-            val c = json.getJSONArray(skin.name)
+        materials.filter { json.has(it.name.removeSuffix(RIGHT)) }.associate { skin ->
+            val c = json.getJSONObject(skin.name.removeSuffix(RIGHT)).getJSONArray("colore")
             skin.name to Piece(skin, FloatArray(6) { if (it < 4) c.getDouble(it).toFloat() else 0f })
         }
     }
 
     /** [now]: senza dissolvenza, quando si cambia esercizio. */
-    fun aim(tints: Map<Plate, Int>, now: Boolean) {
-        val colors = buildMap { for ((plate, tint) in tints) for (piece in plate.pieces) put(piece, tint) }
+    fun aim(tints: Map<Plate, Int>, sides: Map<Plate, Side>, now: Boolean) {
+        val colors = buildMap {
+            for ((plate, tint) in tints) for (piece in plate.pieces) {
+                if (sides[plate] != Side.DESTRA) put(piece, tint)
+                if (sides[plate] != Side.SINISTRA) put(piece + RIGHT, tint)
+            }
+        }
         for ((name, p) in pieces) {
             p.goal = colors[name]?.let { c ->
                 val a = Color.alpha(c) / 255f
@@ -59,14 +66,17 @@ class Glow(context: Context, materials: Array<MaterialInstance>) {
 
     companion object {
         private const val GLOW = 0.32f
+        private const val RIGHT = "_R"
 
         val WORKS = Color.rgb(255, 92, 20)
         val HELPS = Color.rgb(255, 176, 64)
         val STRETCHES = Color.rgb(38, 198, 190)
 
-        fun of(exercise: Exercise): Map<Plate, Int> = Anatomy.of(exercise.id).run {
-            helps.associateWith { HELPS } + stretches.associateWith { STRETCHES } + works.associateWith { WORKS }
-        }
+        fun of(part: Part): Int = when (part) { Part.LAVORA -> WORKS; Part.AIUTA -> HELPS; Part.ALLUNGA -> STRETCHES }
+
+        /** [only]: accende solo questi muscoli. */
+        fun of(exercise: Exercise, only: Set<Plate>? = null): Map<Plate, Int> =
+            Anatomy.of(exercise.id).run { all.filter { only == null || it in only }.associateWith { of(part(it)) } }
 
         /** Dal giallo tenue all'arancio pieno, secondo quanto ha lavorato ogni distretto. */
         fun of(load: Map<Muscle, Double>): Map<Plate, Int> = Plate.entries.mapNotNull { p ->

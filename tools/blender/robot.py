@@ -389,19 +389,34 @@ def lip(part, N, depth, d):
     return out
 
 
+def lining(mesh, maps):
+    """La fodera del tronco: uno strato scuro intero, 7 mm sotto la pelle. Senza, dalle fughe si vedrebbero da dentro le piastre accese dall'altra parte."""
+    P = mesh.P
+    near = (P[:, 2] > 0.80) & (P[:, 2] < 1.44) & (P[:, 0] < 0.20) & ((maps["braccio"].of(P)[2] > 0.09) | (P[:, 0] < 0.13))
+    N = mesh.normals()
+    N[P[:, 0] == 0, 0] = 0
+    part, used = mesh.pick(near[mesh.F].all(1))
+    part.P = part.P - N[used] * 0.007
+    part.U, part.N = np.zeros((len(used), 2)), N[used]
+    return part
+
+
 def body(mesh, H, bones):
     """Dal corpo intero al lato sinistro diviso in piastre e tuta. Restituisce [(materiale, Mesh)]."""
     even(mesh)
     maps = charts(mesh.P, H)
-    head = mesh.W[:, bones.index("head")]
-    drop = (mesh.P[:, 0] < -1e-3) | (mesh.P[:, 2] > 1.68) | ((head > 0.6) & (mesh.P[:, 1] < -0.105)) | (mesh.P[:, 2] < 0.06) | (maps["avambraccio"].of(mesh.P)[1] > 1.05) & (mesh.P[:, 0] > 0.3)
-    mesh, _ = mesh.pick(~drop[mesh.F].any(1))
+    # Dove i triangoli attraversano la mezzeria si tagliano: scartarli lascerebbe un'apertura.
     mesh.P[np.abs(mesh.P[:, 0]) < 1e-3, 0] = 0
+    mesh = keep_side(mesh, mesh.P[:, 0])
+    head = mesh.W[:, bones.index("head")]
+    drop = (mesh.P[:, 2] > 1.68) | ((head > 0.6) & (mesh.P[:, 1] < -0.105)) | (mesh.P[:, 2] < 0.06) | (maps["avambraccio"].of(mesh.P)[1] > 1.05) & (mesh.P[:, 0] > 0.3)
+    mesh, _ = mesh.pick(~drop[mesh.F].any(1))
     sculpt(mesh, maps)
     skin = mesh.P.copy()
     mesh = keep_side(mesh, mesh.P[:, 2] - 0.085)
     # Sotto il mento la pelle non serve: il collo del robot sale diritto nella testa.
     mesh = keep_side(mesh, (1.600 + 0.55 * (mesh.P[:, 1] + 0.045) - mesh.P[:, 2]) * 0.88)
+    core = lining(mesh, maps)
     fore = maps["avambraccio"].of(mesh.P)[1]
     mesh = keep_side(mesh, np.where(mesh.P[:, 0] > 0.3, 0.985 - fore, 1.0))
     mesh = refine(mesh, lambda P: distances(P, maps)[0], 0.0060, 0.0062, 4)
@@ -412,7 +427,7 @@ def body(mesh, H, bones):
     N = mesh.normals()
     N[mesh.P[:, 0] == 0, 0] = 0  # a meta' corpo le due parti devono combaciare
     mid = d[mesh.F].mean(1)
-    out = spine(mesh, bones)
+    out = spine(mesh, bones) + [("TUTA", core)]
     # Tuta: dove il corpo si piega diventa un soffietto a coste.
     arm, fore, thigh, calf, trunk = (maps[k].of(mesh.P) for k in ("braccio", "avambraccio", "coscia", "gamba", "busto"))
     x, z = mesh.P[:, 0], mesh.P[:, 2]
@@ -844,6 +859,7 @@ def tiles():
 
 def paint(name):
     m = bpy.data.materials.get(name) or bpy.data.materials.new(name)
+    name = name.removesuffix("_R")
     color, rough, metal = LOOKS[name]
     m.use_nodes = True
     b = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
@@ -884,15 +900,17 @@ def shading(me, N):
 
 
 def assemble(parts, rig, bones):
-    """Unisce i pezzi del lato sinistro e il loro specchio in un oggetto solo, un materiale per piastra."""
-    names = sorted({BODYWORK.get(n, n) for n, _ in parts})
+    """Unisce i pezzi del lato sinistro e il loro specchio in un oggetto solo. Ogni muscolo ha due materiali, il destro finisce in _R:
+    negli esercizi da un lato solo si accende il lato che lavora."""
+    base = sorted({BODYWORK.get(n, n) for n, _ in parts})
+    names = base + [n + "_R" for n in base if n in MUSCLES]
     flip = [bones.index(b[:-2] + {"_l": "_r", "_r": "_l"}[b[-2:]]) if b[-2:] in ("_l", "_r") else i for i, b in enumerate(bones)]
     tiles()
     P, F, W, M, U, N = [], [], [], [], [], []
     n = 0
     for name, m in parts:
-        k = names.index(BODYWORK.get(name, name))
         for mirror in (False, True):
+            k = names.index(name + "_R" if mirror and BODYWORK.get(name, name) in MUSCLES else BODYWORK.get(name, name))
             P.append(m.P * (-1, 1, 1) if mirror else m.P)
             F.append((m.F[:, ::-1] if mirror else m.F) + n)
             W.append(m.W[:, flip] if mirror else m.W)
@@ -926,7 +944,7 @@ def assemble(parts, rig, bones):
     mid = {}
     for v in bm.verts:
         if abs(v.co.x) < 1e-7 and v.link_faces:
-            mid.setdefault((v.link_faces[0].material_index, round(v.co.y, 6), round(v.co.z, 6)), []).append(v)
+            mid.setdefault((names[v.link_faces[0].material_index].removesuffix("_R"), round(v.co.y, 6), round(v.co.z, 6)), []).append(v)
     bmesh.ops.weld_verts(bm, targetmap={v: vs[0] for vs in mid.values() for v in vs[1:]})
     # Le schegge lasciate dai tagli si chiudono: stessa forma, meta' dei triangoli.
     bmesh.ops.dissolve_degenerate(bm, dist=0.0007, edges=bm.edges)
