@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.Density
 import io.github.hackerinotrollerino.fulcro.core.Catalog
 import io.github.hackerinotrollerino.fulcro.core.Exercise
 import io.github.hackerinotrollerino.fulcro.scena.Stage
-import io.github.hackerinotrollerino.fulcro.ui.DarkStatusIcons
 import io.github.hackerinotrollerino.fulcro.ui.ExerciseDetail
 import io.github.hackerinotrollerino.fulcro.ui.ExerciseList
 import io.github.hackerinotrollerino.fulcro.ui.FulcroTheme
@@ -103,7 +102,6 @@ private fun Root(model: AppModel) {
     }
     BackHandler(open.isNotEmpty() || tab != Tab.OGGI) { if (open.isNotEmpty()) open = open.dropLast(1) else tab = Tab.OGGI }
     open.lastOrNull()?.let(Catalog::find)?.let { e -> return places.SaveableStateProvider("scheda${open.size}${e.id}") { ExerciseDetail(e, model, { open = open + it.id }) { open = open.dropLast(1) } } }
-    DarkStatusIcons(false)
     UprightOnly()
     Scaffold(bottomBar = {
         // Quattro etichette in fila: oltre un certo ingrandimento andrebbero a capo.

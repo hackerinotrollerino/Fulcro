@@ -107,9 +107,8 @@ fun ExerciseDetail(e: Exercise, model: AppModel, onOpen: (Exercise) -> Unit, onB
     var paused by remember(e.id) { mutableStateOf(false) }
     var slow by remember(e.id) { mutableStateOf(false) }
     val stage = LocalStage.current.value
-    DarkStatusIcons()
     StagePane(0.46f, MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.colorScheme.onSurface, stage = {
-        StageView(e, Modifier.fillMaxSize(), !paused, if (slow) 0.4f else 1f, covered(0.dp, 104.dp)) { model.hide(GIRA) }
+        StageView(e, Modifier.fillMaxSize(), !paused, if (slow) 0.4f else 1f, covered(44.dp, 104.dp)) { model.hide(GIRA) }
         StageButton(Segni.Indietro, "Indietro", Modifier.statusBarsPadding().padding(12.dp), onBack)
         HorizontalFloatingToolbar(true, Modifier.align(Alignment.BottomCenter).padding(bottom = 44.dp)) {
             FilledIconToggleButton(!paused, { paused = !it }) { Icon(if (paused) Segni.Avvia else Segni.Pausa, if (paused) "Riprendi" else "Ferma l'animazione") }

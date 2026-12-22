@@ -18,7 +18,7 @@ from plates import MUSCLES as HOME_PLATES  # noqa: E402
 from solver import Rig  # noqa: E402
 
 # Istante della miniatura, in secondi, dove la seconda posa chiave non e' la piu' riconoscibile.
-POSE = {"mountain_climber": 0.05, "burpee": 5.0, "squat_salto": 1.62}
+POSE = {"marcia": 0.6, "gatto_mucca": 1.5, "mountain_climber": 0.05, "burpee": 5.0, "squat_salto": 1.62}
 
 out = sys.argv[sys.argv.index("--") + 1]
 body, rig = bpy.data.objects["Corpo"], bpy.data.objects["Scheletro"]

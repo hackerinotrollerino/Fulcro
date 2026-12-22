@@ -58,7 +58,7 @@ class Glow(context: Context, materials: Array<MaterialInstance>) {
     }
 
     companion object {
-        private const val GLOW = 0.55f
+        private const val GLOW = 0.32f
 
         val WORKS = Color.rgb(255, 92, 20)
         val HELPS = Color.rgb(255, 176, 64)

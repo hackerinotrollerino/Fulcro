@@ -85,7 +85,7 @@
   ],
   "largo": 0.796,
   "alto": 0.356,
-  "posa": 3
+  "posa": 1.5
  },
  "flessori_anca": {
   "giro": 75,
@@ -261,7 +261,7 @@
   ],
   "largo": 0.53,
   "alto": 0.896,
-  "posa": 1.2
+  "posa": 0.6
  },
  "passo_laterale": {
   "giro": 15,

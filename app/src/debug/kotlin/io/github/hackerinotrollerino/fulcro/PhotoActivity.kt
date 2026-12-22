@@ -33,6 +33,7 @@ class PhotoActivity : ComponentActivity() {
                 stage.strike()
                 delay(100)
                 while (!stage.ready) delay(50)
+                stage.strike()
                 delay(350)
                 // Disegnata al doppio e ridotta: bordi più puliti.
                 val small = Bitmap.createScaledBitmap(checkNotNull(stage.getBitmap(SIDE, SIDE)), SIDE / 2, SIDE / 2, true)

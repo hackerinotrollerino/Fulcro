@@ -103,7 +103,6 @@ fun SessionScreen(model: AppModel) {
             val step = r.timed(model.now)?.step
             val tint = if (s.phase != Phase.SERIE) null else if (step == null || step == Step.TIENI) Tint.ONE else Tint.THREE
             val color by animateColorAsState(tint?.container ?: MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.motionScheme.defaultEffectsSpec(), label = "pannello")
-            DarkStatusIcons()
             StagePane(0.46f, color, tint?.ink ?: MaterialTheme.colorScheme.onSurface, stage = { Overlay(model, r, s) }, footer = {
                 when (s.phase) {
                     Phase.PRONTO -> Controls(model, if (s.set == 1) "Inizia" else "Serie ${s.set}", Segni.Avvia) { model.act { it.start(model.now) } }
@@ -320,7 +319,6 @@ private fun Summary(model: AppModel, r: SessionRunner, s: SessionState) {
     val minutes = ((end - r.startedAt) / 60_000).toInt().coerceAtLeast(1)
     val beats = r.records.mapNotNull { it.hrAvg }
     val heart = model.data.sessions.lastOrNull()?.takeIf { it.startedAt == r.startedAt }?.heart.orEmpty()
-    DarkStatusIcons(false)
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer).statusBarsPadding().navigationBarsPadding()) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(Margine).arrive(Unit), Arrangement.spacedBy(20.dp)) {
             Row(Modifier.padding(horizontal = 8.dp, vertical = 12.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically) {

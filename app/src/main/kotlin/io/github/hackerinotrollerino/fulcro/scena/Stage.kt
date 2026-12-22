@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
 import android.graphics.SurfaceTexture
+import android.os.Handler
+import android.os.Looper
 import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -19,6 +21,8 @@ import com.google.android.filament.ColorGrading
 import com.google.android.filament.Engine
 import com.google.android.filament.EntityManager
 import com.google.android.filament.LightManager
+import com.google.android.filament.Material
+import com.google.android.filament.Material.UserVariantFilterBit as Variant
 import com.google.android.filament.Renderer
 import com.google.android.filament.SwapChain
 import com.google.android.filament.ToneMapper
@@ -79,6 +83,7 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
 
     private val files = ResourceLoader(engine)
     private var loading = true
+    private var compiling = 0
     private var drawn = 0
     private var wanted: Look? = null
     private var paint: Paint? = null
@@ -129,7 +134,8 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
             quality = View.QualityLevel.MEDIUM
             upsampling = View.QualityLevel.HIGH
         }
-        view.setShadowType(View.ShadowType.PCSS)
+        // Le ombre morbide (PCSS, DPCF, VSM) fanno cadere Filament 1.82 quando c'e' un materiale trasparente come il pavimento.
+        view.setShadowType(View.ShadowType.PCF)
         renderer.clearOptions = Renderer.ClearOptions().apply {
             clear = true
             clearColor = doubleArrayOf(0.0, 0.0, 0.0, 0.0)
@@ -140,9 +146,8 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
         LightManager.Builder(LightManager.Type.DIRECTIONAL).color(1f, 0.985f, 0.96f).intensity(1.9f)
             .direction(0.52f, -0.74f, -0.42f).castShadows(true)
             .shadowOptions(LightManager.ShadowOptions().apply {
-                mapSize = 2048
+                mapSize = 1024
                 shadowFar = 9f
-                shadowBulbRadius = 0.05f
             })
             .build(engine, sun)
         scene.addEntity(sun)
@@ -274,8 +279,9 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
             if (files.asyncGetLoadProgress() < 1f) return
             loading = false
             asset.releaseSourceData()
-            scene.addEntities(asset.entities)
+            prepare()
         }
+        if (compiling > 0) return engine.flush()
         // Ogni comando mandato al motore senza poi disegnare resta in coda, e la coda piena fa cadere l'app.
         val target = swapChain
         if (wanted == null || target == null || !ui.isReadyToRender) return
@@ -290,6 +296,16 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
             renderer.endFrame()
             drawn++
         } else engine.flush()
+    }
+
+    /** Compila tutti i programmi grafici e solo dopo mette in scena il robot: farlo al primo fotogramma blocca la schermata. */
+    private fun prepare() {
+        val all = asset.instance.materialInstances.map { it.material }.distinctBy { it.nativeObject }
+        compiling = all.size
+        val main = Handler(Looper.getMainLooper())
+        for (m in all) m.compile(Material.CompilerPriorityQueue.HIGH, VARIANTS, main) {
+            if (--compiling == 0 && !released) scene.addEntities(asset.entities)
+        }
     }
 
     /** Inerzia del dito e ritorno alla vista iniziale. */
@@ -396,6 +412,7 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
 
     private companion object {
         const val FOV = 32f
+        const val VARIANTS = Variant.DIRECTIONAL_LIGHTING or Variant.SHADOW_RECEIVER or Variant.SKINNING
 
         init { Utils.init() }
     }

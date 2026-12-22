@@ -67,7 +67,6 @@ fun SelfTestScreen(onClose: () -> Unit, onDone: (Map<Area, Int>) -> Unit) {
     fun go(result: Map<Area, Int>) { answers = result; index++ }
     var seconds by remember(index) { mutableStateOf<Int?>(null) }
     val suggested = seconds?.let(step::suggested)
-    DarkStatusIcons()
     val progress by animateFloatAsState((index + 1f) / SelfTest.steps.size, MaterialTheme.motionScheme.slowSpatialSpec(), label = "avanzamento")
     StagePane(0.4f, MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.colorScheme.onSurface, stage = {
         StageView(Catalog.get(step.exerciseId), Modifier.fillMaxSize(), covered = covered(56.dp, 40.dp))
@@ -118,7 +117,6 @@ private fun Stopwatch(onStop: (Int?) -> Unit) {
 
 @Composable
 private fun Result(answers: Map<Area, Int>, onDone: () -> Unit) {
-    DarkStatusIcons(false)
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer).statusBarsPadding().navigationBarsPadding()) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(Margine).arrive(Unit), Arrangement.spacedBy(16.dp)) {
             Text("Il tuo punto di partenza", Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.headlineLargeEmphasized)
