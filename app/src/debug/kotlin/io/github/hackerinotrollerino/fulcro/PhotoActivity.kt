@@ -7,8 +7,9 @@ import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import io.github.hackerinotrollerino.fulcro.core.Catalog
+import io.github.hackerinotrollerino.fulcro.scena.Glow
 import io.github.hackerinotrollerino.fulcro.scena.Look
-import io.github.hackerinotrollerino.fulcro.scena.Muscles
+import io.github.hackerinotrollerino.fulcro.scena.Paint
 import io.github.hackerinotrollerino.fulcro.scena.Stage
 import java.io.File
 import kotlinx.coroutines.delay
@@ -23,10 +24,12 @@ class PhotoActivity : ComponentActivity() {
         setContentView(FrameLayout(this).apply { addView(stage, SIDE, SIDE) })
         val folder = File(filesDir, "miniature").apply { mkdirs() }
         val only = intent.getStringExtra("solo")?.split(",")
+        // Sfondo trasparente e palco neutro: le miniature stanno bene con ogni tema.
+        stage.dress(Paint(0xFFC4C7CF.toInt(), 0xFFDDDFE6.toInt(), 0xFF6F86A6.toInt(), 0xFF2E7D7A.toInt()))
         lifecycleScope.launch {
             for (e in Catalog.all) {
                 if (only != null && e.id !in only) continue
-                stage.show(Look(e.id, Muscles.of(e)))
+                stage.show(Look(e.id, Glow.of(e)))
                 stage.strike()
                 delay(100)
                 while (!stage.ready) delay(50)

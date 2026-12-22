@@ -2,6 +2,7 @@ package io.github.hackerinotrollerino.fulcro.scena
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Color
 import android.graphics.SurfaceTexture
 import android.view.Choreographer
 import android.view.MotionEvent
@@ -28,9 +29,8 @@ import com.google.android.filament.gltfio.AssetLoader
 import com.google.android.filament.gltfio.ResourceLoader
 import com.google.android.filament.gltfio.UbershaderProvider
 import com.google.android.filament.utils.Utils
-import io.github.hackerinotrollerino.fulcro.core.Muscle
+import io.github.hackerinotrollerino.fulcro.core.Plate
 import java.nio.ByteBuffer
-import java.util.concurrent.Executors
 import kotlin.math.IEEErem
 import kotlin.math.abs
 import kotlin.math.cos
@@ -38,8 +38,11 @@ import kotlin.math.exp
 import kotlin.math.sin
 import kotlin.math.tan
 
-/** Cosa mostrare: l'animazione, i muscoli tinti, e se il corpo sta fermo e gira soltanto. */
-data class Look(val clip: String, val tints: List<Pair<Muscle, Int>>, val still: Boolean = false)
+/** Cosa mostrare: l'animazione, i muscoli accesi, e se il corpo sta fermo e gira soltanto. */
+data class Look(val clip: String, val tints: Map<Plate, Int>, val still: Boolean = false)
+
+/** I colori del palco, presi dal tema: il pavimento sfuma nella schermata, che si vede dietro. */
+data class Paint(val floor: Int, val wall: Int, val mat: Int, val band: Int)
 
 /** Palco 3D: mostra un esercizio in ciclo, ruotabile con un dito e ingrandibile con due. */
 @SuppressLint("ViewConstructor")
@@ -66,7 +69,6 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
     private val camera = engine.createCamera(cameraEntity)
     private val sun = EntityManager.get().create()
     private val ambient = Ambient(context, engine)
-    private val muscles = Muscles(context, engine)
     private val tones = ColorGrading.Builder().toneMapper(ToneMapper.PBRNeutral()).build(engine)
     private val materials = UbershaderProvider(engine)
     private val loader = AssetLoader(engine, materials, EntityManager.get())
@@ -77,10 +79,9 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
 
     private val files = ResourceLoader(engine)
     private var loading = true
-    private var painted = false
     private var drawn = 0
     private var wanted: Look? = null
-    private val painter = Executors.newSingleThreadExecutor()
+    private var paint: Paint? = null
     private val asset = run {
         val bytes = context.assets.open("fulcro.glb").use { it.readBytes() }
         val buffer = ByteBuffer.allocateDirect(bytes.size).put(bytes).apply { flip() }
@@ -88,13 +89,14 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
             check(files.asyncBeginLoad(it)) { "Texture 3D non leggibili" }
         }
     }
+    private val glow = Glow(context, asset.instance.materialInstances)
     private val animator = asset.instance.animator
     private val clips = (0 until animator.animationCount).associateBy { animator.getAnimationName(it) }
 
     private var clip = 0
     private var time = 0f
     private var lastFrame = 0L
-    private var framing = Framing(30f, floatArrayOf(0f, 0.9f, 0f), 0.5f, 0.9f, 0f, 0f)
+    private var framing = Framing(30f, floatArrayOf(0f, 0.9f, 0f), 0.5f, 0.9f, 0f)
     private var yaw = 30f
     private var pitch = 14f
     private var zoom = 1f
@@ -130,12 +132,13 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
         view.setShadowType(View.ShadowType.PCSS)
         renderer.clearOptions = Renderer.ClearOptions().apply {
             clear = true
-            clearColor = doubleArrayOf(0.62, 0.59, 0.54, 1.0)
+            clearColor = doubleArrayOf(0.0, 0.0, 0.0, 0.0)
         }
+        view.blendMode = View.BlendMode.TRANSLUCENT
         camera.setExposure(1f)
         scene.indirectLight = ambient.light
-        LightManager.Builder(LightManager.Type.DIRECTIONAL).color(1f, 0.93f, 0.84f).intensity(1.7f)
-            .direction(0.62f, -0.72f, -0.32f).castShadows(true)
+        LightManager.Builder(LightManager.Type.DIRECTIONAL).color(1f, 0.985f, 0.96f).intensity(1.9f)
+            .direction(0.52f, -0.74f, -0.42f).castShadows(true)
             .shadowOptions(LightManager.ShadowOptions().apply {
                 mapSize = 2048
                 shadowFar = 9f
@@ -148,11 +151,10 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
             val r = renderables.getInstance(e)
             // Il riquadro della mesh e' quello della posa di partenza: con lo scheletro in moto taglierebbe pezzi.
             renderables.setCulling(r, false)
-            // Le pareti non fanno ombra: la luce entra da una stanza vista in sezione.
-            val room = (0 until renderables.getPrimitiveCount(r)).any { renderables.getMaterialInstanceAt(r, it).name == "PARQUET" }
-            renderables.setCastShadows(r, !room && !asset.getName(e).orEmpty().startsWith("Stanza"))
+            renderables.setCastShadows(r, asset.getName(e) !in setOf("Pavimento", "Parete"))
             renderables.setReceiveShadows(r, true)
         }
+        ui.isOpaque = false
         ui.renderCallback = object : UiHelper.RendererCallback {
             override fun onNativeWindowChanged(surface: Surface) {
                 swapChain?.let(engine::destroySwapChain)
@@ -183,31 +185,37 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
 
     fun show(look: Look) {
         if (look == wanted) return
-        val same = wanted?.tints == look.tints
+        val first = wanted?.clip != look.clip
         wanted = look
         clip = clips.getValue(look.clip)
         time = 0f
         framing = Views.of(context, look.clip)
         startView()
-        // Negli esercizi al muro ruota tutta la stanza: la luce della finestra la segue.
-        val a = Math.toRadians(framing.room.toDouble())
-        val (x, z) = 0.62 to -0.32
+        // La luce da studio sta sempre nello stesso posto rispetto a chi guarda.
+        val a = Math.toRadians(yaw.toDouble())
+        val (x, z) = 0.52 to -0.42
         engine.lightManager.setDirection(
             engine.lightManager.getInstance(sun),
-            (x * cos(a) + z * sin(a)).toFloat(), -0.72f, (-x * sin(a) + z * cos(a)).toFloat(),
+            (x * cos(a) + z * sin(a)).toFloat(), -0.74f, (-x * sin(a) + z * cos(a)).toFloat(),
         )
-        ambient.turn(framing.room)
-        if (same) return
-        painted = false
-        drawn = 0
-        ready = false
-        painter.execute {
-            val images = muscles.prepare(look.tints)
-            post {
-                if (released || wanted?.tints != look.tints) return@post
-                muscles.apply(images, asset.instance.materialInstances)
-                painted = true
+        ambient.turn(yaw)
+        glow.aim(look.tints, first)
+        if (first && drawn == 0) ready = false
+    }
+
+    /** Colora il palco con i colori del tema. */
+    fun dress(colors: Paint) {
+        if (colors == paint) return
+        paint = colors
+        for (m in asset.instance.materialInstances) {
+            val c = when (m.name) {
+                "PAVIMENTO" -> colors.floor
+                "PARETE" -> colors.wall
+                "TAPPETO" -> colors.mat
+                "ELASTICO" -> colors.band
+                else -> continue
             }
+            m.setParameter("baseColorFactor", Glow.linear(Color.red(c)), Glow.linear(Color.green(c)), Glow.linear(Color.blue(c)), 1f)
         }
     }
 
@@ -270,9 +278,10 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
         }
         // Ogni comando mandato al motore senza poi disegnare resta in coda, e la coda piena fa cadere l'app.
         val target = swapChain
-        if (!painted || target == null || !ui.isReadyToRender) return
+        if (wanted == null || target == null || !ui.isReadyToRender) return
         if (playing && wanted?.still != true) time = (time + delta * speed) % animator.getAnimationDuration(clip)
         move(delta)
+        glow.step(delta)
         animator.applyAnimation(clip, time)
         animator.updateBoneMatrices()
         aim()
@@ -366,7 +375,6 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
         released = true
         Choreographer.getInstance().removeFrameCallback(this)
         ui.detach()
-        painter.shutdownNow()
         velocity.recycle()
         files.asyncCancelLoad()
         files.destroy()
@@ -375,7 +383,6 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
         materials.destroy()
         loader.destroy()
         ambient.destroy()
-        muscles.destroy()
         engine.destroyColorGrading(tones)
         engine.destroyEntity(sun)
         engine.destroyRenderer(renderer)

@@ -5,7 +5,7 @@ Una posa e' un dizionario:
   P bacino, PR (inclinazione avanti, lato, rotazione), L zona lombare, T dorso, N collo, D testa,
   C scapole (su, avanti), B pancia che si gonfia; per lato (l/r):
   H polso, E direzione del gomito, F direzione delle dita, W direzione del palmo,
-  A caviglia, K direzione del ginocchio, R rotazione del piede, V piega delle dita del piede.
+  A caviglia, K direzione del ginocchio, R rotazione del piede, V piega delle dita del piede, G forma della mano (hands.py).
 """
 import math
 
@@ -56,19 +56,20 @@ class Rig:
                 p = (b - a) - u * (b - a).dot(u)
                 n = p.cross(u)
                 self.limb[key + s] = ((b - a).length, (c - b).length, frame(b - a, n), frame(c - b, n), (c - b).normalized())
-            f = h["middle_01_" + s] - h["hand_" + s]
+            f = (h["middle_02_" + s] - h["middle_01_" + s]).normalized()
             across = h["pinky_01_" + s] - h["index_01_" + s]
+            across = (across - f * across.dot(f)).normalized()
             palm = f.cross(across) * (-1 if s == "l" else 1)
-            palm.normalize()
+            t = (h["thumb_02_" + s] - h["thumb_01_" + s]).normalized()
 
-            def toward_palm(axis, v, want):
-                """Verso di rotazione che porta v verso il palmo (want=1) o lontano (want=-1)."""
-                turned = Matrix.Rotation(0.3, 3, axis) @ v
-                return axis if (turned.dot(palm) - v.dot(palm)) * want > 0 else -axis
+            def turn(v, to):
+                """Asse che porta v verso [to]."""
+                return v.cross(to).normalized()
 
-            curl = toward_palm(across.normalized(), f, 1)
-            thumb = toward_palm(f.normalized(), h["thumb_03_" + s] - h["thumb_01_" + s], -1)
-            self.limb["hand" + s] = (frame(f, palm), f, curl, thumb)
+            self.limb["hand" + s] = (frame(f, palm), f, {
+                "flex": turn(f, palm), "spread": turn(f, -across), "close": turn(t, across), "lift": turn(t, palm), "roll": t * (1 if s == "l" else -1),
+                "bend": turn(t, across),
+            })
 
     def solve(self, p, space):
         """Ritorna matrici di skinning per osso, polsi/palmi e difetti trovati."""
@@ -115,7 +116,7 @@ class Rig:
             info["elbow"] = max(info["elbow"], math.degrees(d1.angle(d2)))
             put("upperarm_" + s, frame(d1, n) @ F1.transposed(), root)
             fore = frame(d2, n) @ F2.transposed()
-            Fh, fdir, curl, thumb = self.limb["hand" + s]
+            Fh, fdir, axes = self.limb["hand" + s]
             if p.get("F" + s) is not None:
                 hand = frame(R @ Vector(p["F" + s]), R @ Vector(p["W" + s])) @ Fh.transposed()
                 q = (fore.transposed() @ hand).to_quaternion()
@@ -129,17 +130,22 @@ class Rig:
                 hand = fore
             put("lowerarm_" + s, fore, mid)
             at = put("hand_" + s, hand)
-            self.palm[s] = at + hand @ fdir * 0.95
-            g = p["G"][0]
-            for f in ("index", "middle", "ring", "pinky"):
-                df = hand
-                for i, k in enumerate((62, 78, 48)):
-                    df = df @ Matrix.Rotation(math.radians(k * g), 3, curl)
-                    put(f"{f}_0{i + 1}_{s}", df)
-            # A mano aperta il pollice sta di lato, nel pugno si chiude sopra le dita.
-            dt = hand @ Matrix.Rotation(math.radians(48 * (1 - g)), 3, thumb)
-            for i in (1, 2, 3):
-                put(f"thumb_0{i}_{s}", dt)
+            self.palm[s] = at + hand @ (fdir * 0.092 + axes["spread"] * (0.022 if s == "l" else -0.022))
+            g = p["G" + s]
+            turn = lambda deg, k: Matrix.Rotation(math.radians(deg), 3, axes[k])  # noqa: E731, B023
+            for j, f in enumerate(("index", "middle", "ring", "pinky")):
+                knuckle, mid_joint, tip, spread = g[j * 4:j * 4 + 4]
+                df = hand @ turn(spread, "spread") @ turn(knuckle, "flex")
+                put(f"{f}_01_{s}", df)
+                df = df @ turn(mid_joint, "flex")
+                put(f"{f}_02_{s}", df)
+                put(f"{f}_03_{s}", df @ turn(tip, "flex"))
+            close, lift, roll, second, third = g[16:21]
+            dt = hand @ turn(close, "close") @ turn(lift, "lift") @ turn(roll, "roll")
+            put(f"thumb_01_{s}", dt)
+            dt = dt @ turn(second, "bend")
+            put(f"thumb_02_{s}", dt)
+            put(f"thumb_03_{s}", dt @ turn(third, "bend"))
 
             a, b, F1, F2, _ = self.limb["leg" + s]
             root = X["pelvis"] @ h["thigh_" + s]
@@ -196,11 +202,11 @@ def flow(keys, t):
             out[k] = None
             continue
         row = []
-        for c in range(3):
+        for c in range(len(v)):
             get = lambda j: float(keys[j][1][k][c])  # noqa: E731, B023
             a, b, sa, sb = get(i), get(i + 1), slope(i, get), slope(i + 1, get)
             row.append((2 * u ** 3 - 3 * u * u + 1) * a + (u ** 3 - 2 * u * u + u) * h * sa + (3 * u * u - 2 * u ** 3) * b + (u ** 3 - u * u) * h * sb)
-        out[k] = Vector(row).normalized() if k in DIRS else Vector(row)
+        out[k] = Vector(row).normalized() if k in DIRS else Vector(row) if len(row) == 3 else tuple(row)
     return out
 
 
@@ -211,6 +217,8 @@ def mix(a, b, t, space, shoulders):
         vb = b[k]
         if va is None:
             out[k] = None
+        elif len(va) > 3:
+            out[k] = tuple(x + (y - x) * t for x, y in zip(va, vb))
         elif k in DIRS:
             u, v = Vector(va).normalized(), Vector(vb).normalized()
             out[k] = u.slerp(v, t, u.lerp(v, t)) if u.dot(v) > -0.999 else u.lerp(v, t)

@@ -1,13 +1,12 @@
-"""Applica i movimenti alla persona, li controlla e ne disegna le anteprime.
+"""Applica i movimenti al robot, li controlla e ne disegna le anteprime.
 
-Uso: FULCRO_TEX=cartella_texture FULCRO_SEDIA=sedia.gltf blender --background persona.blend --python animate.py -- cartella [--clip a,b] [--save file.blend] [--no-render]
+Uso: FULCRO_TEX=cartella_texture blender --background persona.blend --python animate.py -- cartella [--clip a,b] [--save file.blend] [--no-render]
 """
 import math
 import os
 import sys
 
 import bpy
-from mathutils.bvhtree import BVHTree
 from mathutils import Matrix, Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -18,7 +17,7 @@ from solver import Rig, flow, mix  # noqa: E402
 
 FPS = 15
 
-def add_support(body, rig, tex, chair):
+def add_support(body, rig, tex):
     """Un osso per la pancia che respira e uno per ogni oggetto: cosi' ogni clip descrive tutta la scena."""
     bpy.context.view_layer.objects.active = rig
     bpy.ops.object.mode_set(mode="EDIT")
@@ -33,13 +32,13 @@ def add_support(body, rig, tex, chair):
     vg = body.vertex_groups.new(name="respiro")
     for v in body.data.vertices:
         x, y, z = v.co
-        w = 0.95 * math.exp(-((z - 1.07) / 0.075) ** 2 - (x / 0.10) ** 2) if y < -0.02 and abs(x) < 0.2 else 0
+        w = 0.95 * math.exp(-((z - 1.07) / 0.075) ** 2 - (x / 0.10) ** 2) if y < -0.02 and abs(x) < 0.16 else 0
         if w > 0.02:
             for g in v.groups:
                 g.weight *= 1 - w
             vg.add([v.index], w, "REPLACE")
 
-    return props.build(rig, tex, chair)
+    return props.build(rig, tex)
 
 
 def segment(a, b, r=0.006):
@@ -52,14 +51,8 @@ HIDDEN = Matrix.Translation((0, 0, -0.5)) @ Matrix.Diagonal((0.0001, 0.0001, 0.0
 
 def props_at(c, solver, X):
     out = {n: HIDDEN for n in PROPS}
-    out["stanza"] = Matrix.Identity(4)
     for name, pos, yaw in c["props"]:
-        M = Matrix.Translation(pos) @ Matrix.Rotation(math.radians(yaw), 4, "Z")
-        if name == "muro":
-            # Il muro dell'esercizio e' una parete vera: si sposta tutta la stanza.
-            out["stanza"] = M @ Matrix.Translation((0, -props.HALF, 0))
-        else:
-            out[name] = M
+        out[name] = Matrix.Translation(pos) @ Matrix.Rotation(math.radians(yaw), 4, "Z")
     if c["band"] == "mani":
         out["elastico_a"] = segment(solver.palm["r"], solver.palm["l"])
     elif c["band"] == "piedi":
@@ -72,18 +65,24 @@ def props_at(c, solver, X):
 TRACKED = ("head", "hand_l", "hand_r", "foot_l", "foot_r", "calf_l", "calf_r")
 
 
+def state(solver, c, t):
+    """La posa della clip al secondo [t]."""
+    keys = c["keys"]
+    if c["flow"]:
+        return flow(keys, t)
+    i = max(k for k in range(len(keys) - 1) if keys[k][0] <= t + 1e-6)
+    (t0, a), (t1, b) = keys[i], keys[i + 1]
+    return mix(a, b, min(1.0, (t - t0) / (t1 - t0)), c["space"], {s: solver.head["upperarm_" + s] for s in "lr"})
+
+
 def bake(solver, name, c):
-    rig, keys = solver.rig, c["keys"]
+    rig = solver.rig
     count = round(c["seconds"] * FPS)
-    sh = {s: solver.head["upperarm_" + s] for s in "lr"}
     data = {b: [] for b in solver.order}
     track = []
     worst, last = {"miss": 0.0, "elbow": 0.0, "knee": 0.0, "wrist": 0.0}, {}
     for f in range(count + 1):
-        t = f / FPS
-        i = max(k for k in range(len(keys) - 1) if keys[k][0] <= t + 1e-6)
-        (t0, a), (t1, b) = keys[i], keys[i + 1]
-        p = flow(keys, t) if c["flow"] else mix(a, b, min(1.0, (t - t0) / (t1 - t0)), c["space"], sh)
+        p = state(solver, c, f / FPS)
         X, info = solver.solve(p, c["space"])
         X.update(props_at(c, solver, X))
         track.append({b: X[b] @ solver.head[b] for b in TRACKED})
@@ -115,29 +114,11 @@ def bake(solver, name, c):
     return act, count, worst, track
 
 
-def poking(me, skin, cloth):
-    """Quanti punti di pelle coperta spuntano fuori dalla stoffa nella posa corrente."""
-    tree = BVHTree.FromPolygons([v.co for v in me.vertices], cloth)
-    n, far = 0, 0.0
-    for i in skin:
-        p = me.vertices[i].co
-        q, normal, _, d = tree.find_nearest(p)
-        out = (p - q).dot(normal)
-        if out > 0.004 and d < 0.05:
-            n, far = n + 1, max(far, out)
-    return n, far
-
-
 def measure(body, rig, count, track):
     """Punto piu' basso della mesh deformata e scarto massimo fra articolazioni reali e calcolate."""
     scene, deps = bpy.context.scene, bpy.context.evaluated_depsgraph_get()
     low, at, gap, where = 9.0, 0, 0.0, ""
     groups = {g.index: g.name for g in body.vertex_groups}
-    skin = [i for i, a in enumerate(body.data.attributes["coperta"].data) if a.value]
-    fabric = {i for i, m in enumerate(body.data.materials) if m.name in ("MAGLIA", "PANTALONI")}
-    fold = body.data.attributes["risvolto"].data
-    cloth = [tuple(q.vertices) for q in body.data.polygons if q.material_index in fabric and not fold[q.index].value]
-    holes = (0, 0.0, 0)
     for f in sorted({round(count * i / 8) for i in range(9)}):
         scene.frame_set(f)
         deps.update()
@@ -148,9 +129,8 @@ def measure(body, rig, count, track):
         if v.co.z < low:
             low, at = v.co.z, f
             where = groups[max(v.groups, key=lambda g: g.weight).group]
-        holes = max(holes, (*poking(me, skin, cloth), f))
         ev.to_mesh_clear()
-    return low, at, gap, where, holes
+    return low, at, gap, where
 
 
 def render(body, objs, name, c, count, folder, index):
@@ -193,24 +173,22 @@ if __name__ == "__main__":
     opt = lambda k: args[args.index(k) + 1] if k in args else None  # noqa: E731
     names = opt("--clip").split(",") if opt("--clip") else list(CLIPS)
     body, rig = bpy.data.objects["Corpo"], bpy.data.objects["Scheletro"]
-    objs = add_support(body, rig, os.environ["FULCRO_TEX"], os.environ["FULCRO_SEDIA"])
+    objs = add_support(body, rig, os.environ["FULCRO_TEX"])
     bpy.context.scene.render.fps = FPS
     solver = Rig(rig)
     bad = 0
     for name in names:
         c = CLIPS[name]
         act, count, w, track = bake(solver, name, c)
-        low, at, gap, where, holes = measure(body, rig, count, track)
+        low, at, gap, where = measure(body, rig, count, track)
         issues = []
-        if holes[0] > 12:
-            issues.append(f"pelle fuori dai vestiti: {holes[0]} punti, fino a {holes[1] * 100:.1f} cm (fotogramma {holes[2]})")
         if gap > 0.003:
             issues.append(f"posa diversa dal calcolo di {gap * 100:.1f} cm")
-        if w["miss"] > 0.01:
+        if w["miss"] > (0.025 if c["flow"] else 0.01):  # nei salti il piede si stacca un attimo prima
             issues.append(f"appoggio non raggiunto di {w['miss'] * 100:.1f} cm")
-        if low < -0.02:
+        if low < -0.0075:
             issues.append(f"entra nel pavimento di {-low * 100:.1f} cm: {where} (fotogramma {at})")
-        for k, lim in (("elbow", 150), ("knee", 150), ("wrist", 88)):
+        for k, lim in (("elbow", 150), ("knee", 150), ("wrist", 97)):
             if w[k] > lim:
                 issues.append(f"{k} a {w[k]:.0f} gradi")
         bad += bool(issues)

@@ -33,7 +33,7 @@ import io.github.hackerinotrollerino.fulcro.core.Exercise
 import io.github.hackerinotrollerino.fulcro.core.Muscle
 import io.github.hackerinotrollerino.fulcro.core.Trend
 import io.github.hackerinotrollerino.fulcro.scena.Look
-import io.github.hackerinotrollerino.fulcro.scena.Muscles
+import io.github.hackerinotrollerino.fulcro.scena.Glow
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.temporal.TemporalAdjusters
@@ -119,7 +119,7 @@ fun TrendsScreen(d: AppData, today: LocalDate, padding: PaddingValues, onOpen: (
 @Composable
 private fun Body(load: Map<Muscle, Double>) = Panel(title = "Muscoli allenati in 7 giorni") {
     val stage = LocalStage.current.value
-    val look = remember(load) { Look("squat", Muscles.of(load), still = true) }
+    val look = remember(load) { Look("squat", Glow.of(load), still = true) }
     Box(Modifier.fillMaxWidth().height(380.dp).clip(RoundedCornerShape(24.dp))) {
         StageView(look, "Corpo in 3D con i muscoli allenati. Trascina in orizzontale per girarlo.", Modifier.fillMaxSize())
         StageButton(Segni.Gira, "Davanti o dietro", Modifier.align(Alignment.BottomEnd).padding(12.dp), onClick = stage::flip)
