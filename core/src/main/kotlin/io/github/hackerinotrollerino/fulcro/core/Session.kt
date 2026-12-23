@@ -99,7 +99,7 @@ data class SavedSession(
 
 /** Svolgimento di una sessione. Non legge mai l'orologio da solo: l'ora arriva sempre da fuori. */
 class SessionRunner private constructor(
-    val plan: Plan.Session, private val date: LocalDate, val startedAt: Long, initial: SessionState, records: List<SetRecord>, beats: List<HeartSample>, private val away: Long,
+    val plan: Plan.Session, val date: LocalDate, val startedAt: Long, initial: SessionState, records: List<SetRecord>, beats: List<HeartSample>, private val away: Long,
 ) {
     constructor(plan: Plan.Session, date: LocalDate, now: Long) : this(plan, date, now, SessionState(since = now, target = plan.items.first().target), emptyList(), emptyList(), 0)
 
@@ -111,6 +111,7 @@ class SessionRunner private constructor(
     private val done = records.toMutableList()
     private val trace = beats.toMutableList()
     val records: List<SetRecord> get() = done
+    val beats: List<HeartSample> get() = trace
 
     var state = initial
         private set

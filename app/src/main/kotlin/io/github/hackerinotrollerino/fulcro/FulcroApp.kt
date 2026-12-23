@@ -1,11 +1,58 @@
 package io.github.hackerinotrollerino.fulcro
 
 import android.app.Application
+import android.content.Context
+import android.util.Log
+import io.github.hackerinotrollerino.fulcro.avvisi.Nudges
+import io.github.hackerinotrollerino.fulcro.core.Vitality
+import io.github.hackerinotrollerino.fulcro.dati.Diary
+import io.github.hackerinotrollerino.fulcro.dati.Health
+import io.github.hackerinotrollerino.fulcro.dati.Store
+import io.github.hackerinotrollerino.fulcro.orologio.WatchLink
+import io.github.hackerinotrollerino.fulcro.sessione.PhoneClock
+import io.github.hackerinotrollerino.fulcro.sessione.PhoneSide
+import io.github.hackerinotrollerino.fulcro.sessione.Workout
 import io.github.hackerinotrollerino.fulcro.updates.Updater
+import java.time.LocalDate
+import kotlin.concurrent.thread
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
+/** Quello che vive quanto il processo, e non quanto una schermata: i dati e la sessione in corso. */
 class FulcroApp : Application() {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val diary by lazy {
+        Diary(Store(filesDir)) { old, new -> if (new.reminders != old.reminders || new.sessions !== old.sessions) Nudges.schedule(this, new) }
+    }
+    val health by lazy { Health(this) }
+    val link: WatchLink by lazy { WatchLink(this, { workout.beats(it) }, { workout.command(it) }, { workout.greet() }) }
+    val workout: Workout by lazy { Workout(diary, PhoneSide(this), PhoneClock(), scope) }
+
     override fun onCreate() {
         super.onCreate()
         Updater.schedule(this)
+        // Il file si legge e la salute si calcola mentre la schermata si prepara: quando serve, il risultato c'è già.
+        thread(name = "diario") { runCatching { Vitality.of(diary.data, LocalDate.now()).gain }.onFailure { Log.e("Fulcro", "Lettura dei dati non riuscita", it) } }
+    }
+
+    private var sending: Job? = null
+
+    /** Scrive in Connessione Salute le sessioni che ancora mancano. Se non riesce ci riprova alla prossima apertura. */
+    fun sendSessions() {
+        if (sending?.isActive == true || !health.available) return
+        sending = scope.launch {
+            for (s in diary.data.sessions.filter { it.unsent }) {
+                val done = runCatching { withContext(Dispatchers.IO) { health.write(s.copy(heart = diary.trace(s.startedAt))) } }
+                    .onFailure { Log.w("Fulcro", "Scrittura salute non riuscita", it) }.getOrDefault(false)
+                if (!done) break
+                diary.update { d -> d.copy(sessions = d.sessions.map { if (it.startedAt == s.startedAt) it.copy(unsent = false) else it }) }
+            }
+        }
     }
 }
+
+val Context.fulcro get() = applicationContext as FulcroApp

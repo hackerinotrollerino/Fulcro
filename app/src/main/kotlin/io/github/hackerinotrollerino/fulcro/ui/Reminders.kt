@@ -7,7 +7,6 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
@@ -37,11 +36,11 @@ import java.time.LocalTime
 fun askToNotify(model: AppModel): () -> Unit {
     val context = LocalContext.current
     val settings = { context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { given ->
+    val ask = rememberAsk(ActivityResultContracts.RequestPermission()) { given ->
         model.refresh()
         if (!given && !(context as Activity).shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) settings()
     }
-    return { if (Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else settings() }
+    return { if (Build.VERSION.SDK_INT >= 33) ask(Manifest.permission.POST_NOTIFICATIONS) else settings() }
 }
 
 /** I promemoria nel Profilo. */

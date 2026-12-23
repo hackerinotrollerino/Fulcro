@@ -2,6 +2,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- La sessione va avanti anche fuori dall'app. Il tipo "health" chiede un permesso di sensore: questo è il più innocuo e non si concede a mano. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_HEALTH" />
+    <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Il promemoria deve arrivare all'ora scelta: senza, Android lo ritarda anche di un'ora. -->
@@ -42,6 +47,17 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
+
+        <!-- I tasti dei promemoria entrano da qui con i minuti già scelti. Non è esportata: le altre app non possono avviare una sessione. -->
+        <activity-alias
+            android:name=".Inizia"
+            android:exported="false"
+            android:targetActivity=".MainActivity" />
+
+        <activity
+            android:name=".DataUseActivity"
+            android:exported="true">
             <!-- Android 12 e 13: Connessione Salute chiede da qui come vengono usati i dati. -->
             <intent-filter>
                 <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />
@@ -53,12 +69,17 @@
             android:name=".UsoDeiDati"
             android:exported="true"
             android:permission="android.permission.START_VIEW_PERMISSION_USAGE"
-            android:targetActivity=".MainActivity">
+            android:targetActivity=".DataUseActivity">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW_PERMISSION_USAGE" />
                 <category android:name="android.intent.category.HEALTH_PERMISSIONS" />
             </intent-filter>
         </activity-alias>
+
+        <service
+            android:name=".sessione.SessionService"
+            android:exported="false"
+            android:foregroundServiceType="health" />
 
         <!-- Promemoria: riavvio, aggiornamento e cambio d'ora rimettono a posto la sveglia. -->
         <receiver android:name=".avvisi.NudgeReceiver" android:exported="false">

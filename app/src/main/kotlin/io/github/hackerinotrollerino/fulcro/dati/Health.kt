@@ -1,6 +1,7 @@
 package io.github.hackerinotrollerino.fulcro.dati
 
 import android.content.Context
+import android.os.Build
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ExerciseSessionRecord
@@ -62,13 +63,17 @@ class Health(private val context: Context) {
         return found
     }
 
-    suspend fun write(session: SessionRecord) {
+    /** Falso se manca il permesso: la sessione resta da scrivere. Riscrivere la stessa non fa doppioni. */
+    suspend fun write(session: SessionRecord): Boolean {
         val granted = granted()
         val start = Instant.ofEpochMilli(session.startedAt)
         val end = Instant.ofEpochMilli(session.endedAt)
-        if (WRITE_EXERCISE !in granted || !end.isAfter(start)) return
+        if (WRITE_EXERCISE !in granted) return false
+        if (!end.isAfter(start)) return true
         val offset = ZoneId.systemDefault().rules.getOffset(start)
-        val meta = Metadata.activelyRecorded(Device(type = Device.TYPE_WATCH), clientRecordId = "fulcro-${session.startedAt}")
+        // L'allenamento lo registra il telefono; dall'orologio arriva solo il battito.
+        val phone = Device(type = Device.TYPE_PHONE, manufacturer = Build.MANUFACTURER, model = Build.MODEL)
+        val meta = Metadata.activelyRecorded(phone, clientRecordId = "fulcro-${session.startedAt}")
         val records = mutableListOf<Record>(
             ExerciseSessionRecord(start, offset, end, offset, meta, ExerciseSessionRecord.EXERCISE_TYPE_CALISTHENICS, "Fulcro"),
         )
@@ -78,6 +83,7 @@ class Health(private val context: Context) {
             Metadata.activelyRecorded(Device(type = Device.TYPE_WATCH), clientRecordId = "fulcro-battito-${session.startedAt}"),
         )
         client.insertRecords(records)
+        return true
     }
 
     companion object {

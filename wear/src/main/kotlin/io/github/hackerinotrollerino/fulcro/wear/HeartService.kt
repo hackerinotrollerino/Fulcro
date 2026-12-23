@@ -1,5 +1,6 @@
 package io.github.hackerinotrollerino.fulcro.wear
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -75,7 +76,12 @@ class HeartService : LifecycleService() {
     private var wrist = WristAlarm(null)
     private var limit: Int? = null
     private var started = false
+    /** L'ultima richiesta di avvio: se ne arriva una mentre si sta chiudendo, si riparte. */
+    private var latest = 0
     private var buzzing: Job? = null
+    /** La chiusura programmata dopo la fine di una sessione. */
+    private var closing: Job? = null
+    private var patience: Job? = null
 
     private val listener = MessageClient.OnMessageReceivedListener { m ->
         if (m.path == Wire.STATO) Wire.decode(m.data)?.let { phone = m.sourceNodeId; show(it) }
@@ -83,7 +89,11 @@ class HeartService : LifecycleService() {
 
     private val callback = object : ExerciseUpdateCallback {
         override fun onExerciseUpdateReceived(update: ExerciseUpdate) {
-            update.latestMetrics.getData(DataType.HEART_RATE_BPM).lastOrNull()?.value?.toInt()?.takeIf { it > 0 }?.let(::beat)
+            // A schermo spento i valori arrivano a gruppi: vanno guardati tutti, ognuno con la sua ora, o un picco può sfuggire.
+            val now = SystemClock.elapsedRealtime()
+            update.latestMetrics.getData(DataType.HEART_RATE_BPM).filter { it.value > 0 }
+                .map { it.value.toInt() to it.timeDurationFromBoot.toMillis().coerceIn(now - 60_000, now) }.sortedBy { it.second }
+                .takeIf { it.isNotEmpty() }?.let(::beats)
             if (update.exerciseStateInfo.state.isEnded && started) {
                 started = false
                 current.update { it.copy(problem = "Un'altra app ha preso il sensore") }
@@ -101,11 +111,19 @@ class HeartService : LifecycleService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         if (intent?.action == STOP) { finish(); return START_NOT_STICKY }
-        if (started) return START_NOT_STICKY
+        latest = startId
+        closing?.cancel()
+        if (!started) begin()
+        return START_NOT_STICKY
+    }
+
+    private fun begin() {
         started = true
+        begun = SystemClock.elapsedRealtime()
         ServiceCompat.startForeground(this, 1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH)
         current.value = WatchState(running = true)
         Updater.busy = true
+        messages.removeListener(listener)
         messages.addListener(listener)
         lifecycleScope.launch {
             runCatching {
@@ -114,18 +132,20 @@ class HeartService : LifecycleService() {
             }.onFailure { Log.i(TAG, "Telefono non raggiungibile: ${it.message}") }
         }
         lifecycleScope.launch { measure() }
-        lifecycleScope.launch {
+        patience?.cancel()
+        patience = lifecycleScope.launch {
             // Senza notizie dal telefono per mezz'ora la sessione e' finita male: non consumare batteria.
             while (true) {
                 delay(60_000)
                 if (SystemClock.elapsedRealtime() - maxOf(current.value.viewAt, begun) > 30 * 60_000) finish()
             }
         }
-        return START_NOT_STICKY
     }
 
-    private val begun = SystemClock.elapsedRealtime()
+    private var begun = 0L
 
+    /** La costante che dice "un'altra app sta già misurando" è pubblica nella documentazione e riservata nella libreria: non c'è altro modo di leggerla. */
+    @SuppressLint("RestrictedApi")
     private suspend fun measure() = runCatching {
         val info = exercise.getCurrentExerciseInfoAsync().await()
         if (info.exerciseTrackedStatus == ExerciseTrackedStatus.OTHER_APP_IN_PROGRESS) {
@@ -153,13 +173,18 @@ class HeartService : LifecycleService() {
         current.update { it.copy(problem = "Battito non disponibile") }
     }
 
-    private fun beat(bpm: Int) {
+    /** Battiti con l'ora in cui sono stati letti, dal più vecchio. */
+    private fun beats(beats: List<Pair<Int, Long>>) {
+        for ((bpm, at) in beats) {
+            val was = wrist.active
+            val active = wrist.sample(at, bpm)
+            current.update { it.copy(bpm = bpm, bpmAt = at, alarm = active, problem = null) }
+            if (active && !was) alarm()
+        }
         val now = SystemClock.elapsedRealtime()
-        val was = wrist.active
-        val active = wrist.sample(now, bpm)
-        current.update { it.copy(bpm = bpm, bpmAt = now, alarm = active, problem = null) }
-        if (active && !was) alarm()
-        send(Wire.BATTITO, Wire.encode(bpm))
+        send(Wire.BATTITI, Wire.encode(beats.map { (bpm, at) -> bpm to now - at }))
+        // Per un telefono che non si è ancora aggiornato e capisce solo un valore alla volta.
+        send(Wire.BATTITO, Wire.encode(beats.last().first))
     }
 
     private fun alarm() {
@@ -190,7 +215,8 @@ class HeartService : LifecycleService() {
             Phase.SERIE -> buzz(longArrayOf(0, 120, 120, 120), VibrationAttributes.USAGE_MEDIA)
             else -> Unit
         }
-        if (view.phase == Phase.FINE) lifecycleScope.launch { delay(8_000); finish() }
+        if (view.phase != Phase.FINE) closing?.cancel()
+        else if (closing?.isActive != true) closing = lifecycleScope.launch { delay(8_000); finish() }
     }
 
     private fun send(path: String, data: ByteArray) {
@@ -205,10 +231,12 @@ class HeartService : LifecycleService() {
 
     private fun finish() {
         buzzing?.cancel()
+        val mine = latest
         lifecycleScope.launch {
             if (started) runCatching { exercise.endExerciseAsync().await() }.onFailure { Log.w(TAG, "Chiusura non riuscita", it) }
             started = false
-            stopSelf()
+            // Una sessione nuova partita proprio adesso resterebbe senza battito.
+            if (latest != mine) begin() else stopSelf()
         }
     }
 
@@ -250,7 +278,7 @@ class HeartService : LifecycleService() {
 
         /** Solo nella versione di prova: battito e messaggi del telefono finti, da adb. */
         fun simulate(bpm: Int, view: String?) {
-            if (bpm > 0) instance?.beat(bpm)
+            if (bpm > 0) instance?.beats(listOf(bpm to SystemClock.elapsedRealtime()))
             view?.let { Wire.decode(it.encodeToByteArray()) }?.let { instance?.show(it) }
         }
     }

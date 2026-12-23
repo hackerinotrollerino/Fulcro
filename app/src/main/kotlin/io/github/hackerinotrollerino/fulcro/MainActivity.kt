@@ -14,13 +14,15 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ShortNavigationBar
 import androidx.compose.material3.ShortNavigationBarItem
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -35,6 +37,7 @@ import androidx.compose.ui.unit.Density
 import io.github.hackerinotrollerino.fulcro.avvisi.Nudges
 import io.github.hackerinotrollerino.fulcro.core.Catalog
 import io.github.hackerinotrollerino.fulcro.core.Exercise
+import io.github.hackerinotrollerino.fulcro.core.SavedSession
 import io.github.hackerinotrollerino.fulcro.scena.Stage
 import io.github.hackerinotrollerino.fulcro.ui.ExerciseDetail
 import io.github.hackerinotrollerino.fulcro.ui.ExerciseList
@@ -49,7 +52,10 @@ import io.github.hackerinotrollerino.fulcro.ui.TodayScreen
 import io.github.hackerinotrollerino.fulcro.ui.TrendsScreen
 import io.github.hackerinotrollerino.fulcro.ui.UprightOnly
 import io.github.hackerinotrollerino.fulcro.ui.arrive
+import io.github.hackerinotrollerino.fulcro.ui.n
 import io.github.hackerinotrollerino.fulcro.updates.Updater
+import java.time.Instant
+import java.time.ZoneId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -69,6 +75,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // I dati nascono qui e non dentro la prima schermata: Compose non può leggere uno stato creato mentre la disegna.
+        checkNotNull(model.data)
         if (savedInstanceState == null) startFrom(intent)
         setContent { CompositionLocalProvider(LocalStage provides stage) { FulcroTheme { Surface(color = MaterialTheme.colorScheme.surfaceContainer) { Root(model) } } } }
     }
@@ -78,11 +86,11 @@ class MainActivity : ComponentActivity() {
         startFrom(intent)
     }
 
-    /** Il tasto "Inizia" di una notifica porta con sé i minuti. */
+    /** Il tasto "Inizia" di una notifica porta con sé i minuti. Vale solo dalla porta interna: un'altra app non può avviare una sessione. */
     private fun startFrom(intent: Intent) {
         // Riaprendo l'app dalle recenti torna lo stesso intento: la sessione non deve ripartire.
-        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-        intent.getIntExtra(Nudges.MINUTES, 0).takeIf { it in 5..90 }?.let(model::startNow)
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0 || intent.component?.className != Nudges.ENTRANCE) return
+        intent.getIntExtra(Nudges.MINUTES, 0).takeIf { it in 5..90 }?.let(model.workout::start)
     }
 
     override fun onStart() {
@@ -107,6 +115,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun Root(model: AppModel) {
     if (model.runner != null) return SessionScreen(model)
+    model.pending?.let { Unfinished(it, model.workout::resume, model.workout::closePending) }
     var tab by rememberSaveable { mutableStateOf(Tab.OGGI) }
     /** Schede aperte una dall'altra: indietro torna alla precedente. */
     var open by rememberSaveable { mutableStateOf(listOf<String>()) }
@@ -117,7 +126,8 @@ private fun Root(model: AppModel) {
         testing = false
         tab = Tab.OGGI
         places.removeState(Tab.OGGI)
-        if (result.isNotEmpty()) model.update { it.copy(test = result, testDate = model.today) }
+        // Rifacendolo, una prova saltata tiene il risultato di prima.
+        if (result.isNotEmpty()) model.update { it.copy(test = it.test + result, testDate = model.today) }
     }
     if (open.lastOrNull() == SALUTE) { BackHandler { open = open.dropLast(1) }; return HealthScreen(model.data, model.today) { open = open.dropLast(1) } }
     BackHandler(open.isNotEmpty() || tab != Tab.OGGI) { if (open.isNotEmpty()) open = open.dropLast(1) else tab = Tab.OGGI }
@@ -137,11 +147,20 @@ private fun Root(model: AppModel) {
                     when (tab) {
                         Tab.OGGI -> TodayScreen(model, padding, start, { open = listOf(SALUTE) }) { testing = true }
                         Tab.ESERCIZI -> ExerciseList(padding, start)
-                        Tab.ANDAMENTI -> TrendsScreen(model.data, model.today, padding, start)
+                        Tab.ANDAMENTI -> TrendsScreen(model, padding, start)
                         Tab.PROFILO -> ProfileScreen(model, padding) { testing = true }
                     }
                 }
             }
         }
     }
+}
+
+/** Una sessione lasciata a metà: Android ha chiuso l'app, oppure è passato troppo tempo. */
+@Composable
+private fun Unfinished(s: SavedSession, onResume: () -> Unit, onClose: () -> Unit) {
+    val time = Instant.ofEpochMilli(s.startedAt).atZone(ZoneId.systemDefault())
+    AlertDialog({}, title = { Text("Riprendi la sessione?") },
+        text = { Text("L'hai iniziata alle %d:%02d e ti sei fermato dopo %s.".format(time.hour, time.minute, n(s.records.size, "serie", "serie"))) },
+        confirmButton = { TextButton(onResume) { Text("Riprendi") } }, dismissButton = { TextButton(onClose) { Text("Chiudi e salva") } })
 }

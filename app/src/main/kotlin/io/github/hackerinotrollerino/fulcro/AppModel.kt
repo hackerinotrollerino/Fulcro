@@ -2,91 +2,72 @@ package io.github.hackerinotrollerino.fulcro
 
 import android.app.Application
 import android.net.Uri
-import android.os.Build
-import android.os.VibrationAttributes
-import android.os.VibrationEffect
-import android.os.VibratorManager
 import android.util.Log
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.hackerinotrollerino.fulcro.avvisi.Nudges
 import io.github.hackerinotrollerino.fulcro.core.AppData
-import io.github.hackerinotrollerino.fulcro.core.Coach
-import io.github.hackerinotrollerino.fulcro.core.Command
-import io.github.hackerinotrollerino.fulcro.core.Dose
+import io.github.hackerinotrollerino.fulcro.core.BackupException
 import io.github.hackerinotrollerino.fulcro.core.Feel
-import io.github.hackerinotrollerino.fulcro.core.Phase
+import io.github.hackerinotrollerino.fulcro.core.HeartSample
 import io.github.hackerinotrollerino.fulcro.core.Plan
+import io.github.hackerinotrollerino.fulcro.core.Reading
+import io.github.hackerinotrollerino.fulcro.core.SessionRecord
 import io.github.hackerinotrollerino.fulcro.core.SessionRunner
-import io.github.hackerinotrollerino.fulcro.core.SessionState
-import io.github.hackerinotrollerino.fulcro.core.SetRecord
-import io.github.hackerinotrollerino.fulcro.core.Step
 import io.github.hackerinotrollerino.fulcro.core.Symptom
 import io.github.hackerinotrollerino.fulcro.core.SymptomRecord
-import io.github.hackerinotrollerino.fulcro.core.Vitality
-import io.github.hackerinotrollerino.fulcro.core.WatchView
-import io.github.hackerinotrollerino.fulcro.dati.Health
-import io.github.hackerinotrollerino.fulcro.dati.Store
-import io.github.hackerinotrollerino.fulcro.orologio.WatchLink
+import io.github.hackerinotrollerino.fulcro.dati.Copies
+import io.github.hackerinotrollerino.fulcro.dati.Local
 import io.github.hackerinotrollerino.fulcro.updates.UpdateState
 import io.github.hackerinotrollerino.fulcro.updates.Updater
+import java.io.File
+import java.io.IOException
 import java.time.LocalDate
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class AppModel(app: Application) : AndroidViewModel(app) {
-    private val store = Store(app)
-    private val health = Health(app)
-    private val link = WatchLink(app, ::beat, ::command)
-    private val vibrator = app.getSystemService(VibratorManager::class.java).defaultVibrator
-    /** Sopravvive alla chiusura della schermata: i salvataggi non si interrompono a metà. */
-    private val writes = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+/** Le copie automatiche: [folder] manca se sono spente, [at] è zero se non ne è ancora riuscita una. */
+data class CopyState(val folder: String? = null, val at: Long = 0, val failed: Boolean = false)
 
-    var data by mutableStateOf(store.load())
-        private set
+/** Quello che serve alle schermate. I dati e la sessione vivono in [FulcroApp]: qui ci si affaccia soltanto. */
+class AppModel(app: Application) : AndroidViewModel(app) {
+    private val fulcro = app as FulcroApp
+    private val diary = fulcro.diary
+    private val local = Local(app)
+    val workout = fulcro.workout
+
+    val data: AppData get() = diary.data
+    val broken get() = diary.broken
+    val saveFailed get() = diary.failed
+    val undoable get() = diary.undoable
     var today: LocalDate by mutableStateOf(LocalDate.now())
         private set
     var healthGranted by mutableStateOf<Set<String>>(emptySet())
         private set
-    var watchName by mutableStateOf<String?>(null)
-        private set
-    val healthAvailable = health.available
+    val healthAvailable = fulcro.health.available
+    val watchName get() = fulcro.link.name
     /** Il telefono lascia mandare le notifiche. */
     var nudged by mutableStateOf(Nudges.allowed(app))
         private set
+    var copies by mutableStateOf(CopyState())
+        private set
+    /** Le novità di questa versione, finché non sono state lette. */
+    var news by mutableStateOf<String?>(null)
+        private set
 
-    // ---- Sessione in corso
-    var runner by mutableStateOf<SessionRunner?>(null)
-        private set
-    var live by mutableStateOf<SessionState?>(null)
-        private set
-    var now by mutableLongStateOf(System.currentTimeMillis())
-        private set
-    /** Chiesto dall'orologio: la schermata apre l'elenco dei sintomi. */
-    var askSymptom by mutableStateOf(false)
-    private var before: List<SetRecord> = emptyList()
-    private var clock: Job? = null
-    private var sent: WatchView? = null
-    private var sentAt = 0L
-    private var voice: Voice? = null
-    private var step: Step? = null
-    private var beeped = 0L
-
-    fun update(change: (AppData) -> AppData) {
-        val next = change(data)
-        if (next.reminders != data.reminders || next.sessions !== data.sessions) Nudges.schedule(getApplication(), next)
-        data = next
-        writes.launch { runCatching { store.save(next) }.onFailure { Log.e(TAG, "Salvataggio non riuscito", it) } }
+    init {
+        // A chi installa Fulcro per la prima volta non c'è niente di nuovo da raccontare.
+        val fresh = local.seen == 0 && data.sessions.isEmpty() && data.testDate == null
+        if (fresh) local.seen = BuildConfig.VERSION_CODE
+        else if (local.seen < BuildConfig.VERSION_CODE) news = runCatching { app.assets.open("novita.txt").bufferedReader().use { it.readText().trim() } }.getOrNull()?.ifEmpty { null }
     }
+
+    fun update(change: (AppData) -> AppData) = diary.update(change)
+    fun retrySave() { diary.retry() }
 
     /** A ogni ritorno in primo piano: giorno, salute, orologio e aggiornamenti. */
     fun refresh() {
@@ -94,223 +75,102 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         nudged = Nudges.allowed(getApplication())
         Nudges.clear(getApplication())
         Nudges.schedule(getApplication(), data)
+        // Una sessione di ieri non si riprende: si chiude con quello che c'è.
+        if (workout.pending?.let { it.date < today } == true) workout.closePending()
+        fulcro.sendSessions()
         viewModelScope.launch { syncHealth() }
-        viewModelScope.launch { watchName = link.find() }
+        viewModelScope.launch { fulcro.link.find() }
+        viewModelScope.launch { copies = withContext(Dispatchers.IO) { copyState() } }
         viewModelScope.launch { if (Updater.state.value !is UpdateState.Ready) Updater.prepare(getApplication()) }
     }
 
     suspend fun syncHealth() {
         if (!healthAvailable) return
         runCatching {
-            healthGranted = withContext(Dispatchers.IO) { health.granted() }
+            healthGranted = withContext(Dispatchers.IO) { fulcro.health.granted() }
             if (healthGranted.isEmpty()) return
-            val fresh = withContext(Dispatchers.IO) { health.read(today) }
+            val fresh = withContext(Dispatchers.IO) { fulcro.health.read(today) }
             val days = (data.health.associateBy { it.date } + fresh.associateBy { it.date }).values.sortedBy { it.date }
             if (days != data.health) update { it.copy(health = days) }
         }.onFailure { Log.w(TAG, "Lettura salute non riuscita", it) }
     }
 
-    fun start(plan: Plan.Session) {
-        before = data.history
-        now = System.currentTimeMillis()
-        runner = SessionRunner(plan, today, now).also { live = it.state }
-        Updater.busy = true
-        step = null
-        beeped = 0
-        if (data.voice) voice = Voice(getApplication()).also { it.say(Coach.phase(runner!!)) }
-        link.listen()
-        viewModelScope.launch {
-            watchName = link.find()
-            sync(true)
-            link.openOnWatch()
-        }
-        clock = viewModelScope.launch {
-            while (true) {
-                delay(200)
-                now = System.currentTimeMillis()
-                act { it.tick(now) }
-                val r = runner ?: break
-                guide(r)
-                sync(false)
-            }
-        }
-    }
-
-    /** Dal tasto della notifica: prepara subito una sessione di quella durata. La prima serie parte comunque con un tocco. */
-    fun startNow(minutes: Int) { if (runner == null) (data.copy(minutes = minutes).plan(LocalDate.now()) as? Plan.Session)?.let(::start) }
-
-    /** Voce, segnali acustici e vibrazione dentro una serie a tempo o nel recupero. */
-    private fun guide(r: SessionRunner) {
-        val current = r.timed(now)?.step
-        if (current != step) {
-            step = current
-            current?.let(Coach::step)?.let { voice?.say(it); buzz(2) }
-        }
-        val left = if (r.state.pausedAt != null) 0 else r.remaining(now)?.let { (it + 999) / 1000 }?.takeIf { it in 1..3 } ?: 0
-        if (left != beeped) {
-            beeped = left
-            if (left > 0) voice?.beep()
-        }
-    }
-
-    /** Accende o spegne la voce, anche a sessione iniziata. */
-    fun speak(on: Boolean) {
-        update { it.copy(voice = on) }
-        if (!on) { voice?.close(); voice = null }
-        else if (runner != null && voice == null) voice = Voice(getApplication()).also { it.say("Voce attiva.") }
-    }
-
-    fun hide(hint: String) { if (hint !in data.hidden) update { it.copy(hidden = it.hidden + hint) } }
-
-    /** Esegue un'azione sulla sessione e reagisce ai cambi di fase con vibrazione, salvataggio e orologio. */
-    fun act(action: (SessionRunner) -> Unit) {
-        val r = runner ?: return
-        val old = r.state
-        val count = r.records.size
-        action(r)
-        val new = r.state
-        live = new
-        if (r.records.size != count) update { it.copy(history = before + r.records) }
-        if (new.phase != old.phase) {
-            when (new.phase) {
-                Phase.FERMO -> buzz(4, true)
-                Phase.PRONTO -> if (old.phase == Phase.RECUPERO) buzz(1)
-                Phase.RECUPERO -> buzz(2)
-                else -> Unit
-            }
-            if (new.phase == Phase.SERIE) step = r.timed(now)?.step
-            voice?.say(Coach.phase(r))
-            if (new.phase == Phase.FINE) finish(true)
-        } else if (new.pausedAt != null && old.pausedAt == null) voice?.quiet()
-        if (new.phase != old.phase || new.pausedAt != old.pausedAt) sync(true)
-    }
-
-    private fun beat(bpm: Int) = act { it.heart(System.currentTimeMillis(), bpm) }
-
-    private fun command(c: Command) {
-        now = System.currentTimeMillis()
-        when (c) {
-            Command.SINTOMO -> { act { it.stopSet(now) }; askSymptom = true }
-            Command.AVANTI -> act {
-                if (it.state.pausedAt != null) it.unpause(now) else when (it.state.phase) {
-                    Phase.PRONTO -> it.start(now)
-                    Phase.SERIE -> it.stopSet(now)
-                    Phase.RECUPERO -> it.skipRest(now)
-                    Phase.FERMO -> it.resume(now)
-                    Phase.FINE -> Unit
-                }
-            }
-        }
-    }
-
+    // ---- Sessione
+    val runner get() = workout.runner
+    val live get() = workout.live
+    val now get() = workout.now
+    val pending get() = workout.pending
+    var askSymptom by workout::askSymptom
+    fun start(plan: Plan.Session) = workout.start(plan)
+    fun close() = workout.close()
+    fun rate(feel: Feel) = workout.rate(feel)
+    fun correct(count: Int) = workout.correct(count)
+    fun act(action: (SessionRunner) -> Unit) = workout.act(action)
     /** Dal recupero si passa direttamente alla serie, con un tocco solo. */
     fun startSet() = act { it.skipRest(now); it.start(now) }
 
-    fun rate(feel: Feel) { act { it.rate(feel.rpe) }; saveRecords() }
-    fun correct(count: Int) { act { it.correct(count) }; saveRecords() }
-    private fun saveRecords() {
-        val r = runner ?: return
-        update { it.copy(history = before + r.records) }
-        // L'ultima serie si valuta a sessione finita, e può cambiare quanto vale.
-        if (saved) { settle(r); sync(true) }
+    fun speak(on: Boolean) {
+        update { it.copy(voice = on) }
+        workout.speak(on)
     }
 
-    private var saved = false
-    /** Quello che l'orologio mostra alla fine. */
-    private var closing = "Sessione finita"
-    private var score: Int? = null
-    private fun finish(completed: Boolean) {
-        val r = runner ?: return
-        if (saved || r.records.isEmpty()) return
-        saved = true
-        val record = r.summary(System.currentTimeMillis(), completed)
-        update { it.copy(history = before + r.records, sessions = it.sessions + record) }
-        settle(r)
-        writes.launch { runCatching { health.write(record) }.onFailure { Log.w(TAG, "Scrittura salute non riuscita", it) } }
+    fun hide(hint: String) { if (hint !in data.hidden) update { it.copy(hidden = it.hidden + hint) } }
+    fun report(symptom: Symptom) {
+        // Se c'è una serie in corso si ferma qui: vale quello che è stato fatto finora.
+        act { it.abortSet(now); it.pause(now) }
+        update { it.copy(symptoms = it.symptoms + SymptomRecord(today, symptom)) }
     }
-
-    /** La salute dopo la sessione, e quanto è salita. */
-    private fun settle(r: SessionRunner) {
-        val was = Vitality.of(data.copy(sessions = data.sessions.filter { it.startedAt != r.startedAt }, history = before), today).value
-        val value = Vitality.of(data, today).value
-        score = value
-        closing = if (value > was) "Salute +${value - was}" else "Salute"
-    }
-
-    /** Chiude la schermata della sessione. */
-    fun close() {
-        if (live?.phase != Phase.FINE) finish(false)
-        runner?.end()
-        sync(true)
-        clock?.cancel()
-        link.stop()
-        voice?.close()
-        voice = null
-        runner = null
-        live = null
-        saved = false
-        score = null
-        closing = "Sessione finita"
-        askSymptom = false
-        Updater.busy = false
-    }
-
-    fun report(symptom: Symptom) = update { it.copy(symptoms = it.symptoms + SymptomRecord(today, symptom)) }
     fun clearSymptoms() = update { d -> d.copy(symptoms = d.symptoms.map { if (it.cleared) it else it.copy(cleared = true, clearedOn = today) }) }
 
-    private fun sync(force: Boolean) {
-        val r = runner ?: return
-        val view = view(r)
-        if (!force && sent?.copy(remainingMs = null) == view.copy(remainingMs = null) && now - sentAt < 5_000) return
-        sent = view
-        sentAt = now
-        viewModelScope.launch { link.send(view) }
+    fun readNews() {
+        local.seen = BuildConfig.VERSION_CODE
+        news = null
     }
 
-    private fun view(r: SessionRunner): WatchView {
-        val s = r.state
-        val reps = r.item.exercise.dose is Dose.Reps
-        val timed = r.timed(now)
-        val action = if (s.pausedAt != null) "Continua" else when (s.phase) {
-            Phase.PRONTO -> "Inizia"
-            Phase.SERIE -> if (reps) "Fatto" else "Ferma"
-            Phase.RECUPERO -> "Pronto"
-            Phase.FERMO -> if (r.canResume(now)) "Riprendi" else null
-            Phase.FINE -> null
-        }
-        val detail = when {
-            s.phase == Phase.FERMO -> "Siediti e respira"
-            s.phase == Phase.FINE -> closing
-            s.pausedAt != null -> "In pausa"
-            s.phase == Phase.RECUPERO -> "Recupero"
-            timed?.step == Step.PREPARATI -> "Mettiti in posizione"
-            timed?.step == Step.CAMBIA -> "Cambia lato"
-            else -> "Serie ${s.set} di ${r.item.sets}, ${r.item.exercise.dose.label(s.target)}"
-        }
-        // In pausa il conto è fermo: all'orologio non arriva, altrimenti lo farebbe correre da solo.
-        val left = r.remaining(now).takeIf { s.pausedAt == null }
-        val end = s.phase == Phase.FINE
-        return WatchView(s.phase, if (end) "Fatto!" else r.item.exercise.name, detail, action, left, r.plan.policy.maxHeartRate, left?.let { timed?.totalMs ?: s.restMs }, score.takeIf { end })
-    }
+    suspend fun trace(s: SessionRecord): List<HeartSample> = diary.trace(s.startedAt)
 
-    private fun buzz(times: Int, alarm: Boolean = false) {
-        val pattern = LongArray(times * 2) { if (it % 2 == 0) 120 else 180 }
-        val effect = VibrationEffect.createWaveform(pattern, -1)
-        // Marcata come allarme passa anche con "Non disturbare".
-        if (Build.VERSION.SDK_INT >= 33) vibrator.vibrate(effect, VibrationAttributes.createForUsage(if (alarm) VibrationAttributes.USAGE_ALARM else VibrationAttributes.USAGE_MEDIA))
-        else vibrator.vibrate(effect)
-    }
-
-    // ---- Dati
+    // ---- Copie
     fun export(to: Uri, done: (String) -> Unit) = viewModelScope.launch {
-        done(withContext(Dispatchers.IO) { runCatching { store.export(data, to) }.fold({ "Copia salvata." }, { "Copia non riuscita: ${it.message}" }) })
+        done(runCatching { write(to, diary.copy()) }.fold({ "Copia salvata." }, { "Copia non riuscita: ${it.message}" }))
     }
 
-    fun import(from: Uri, done: (String) -> Unit) = viewModelScope.launch {
-        withContext(Dispatchers.IO) { runCatching { store.import(from) } }
-            .onSuccess { d -> update { d }; done("Dati ripristinati.") }
-            .onFailure { done("Questo file non è una copia di Fulcro.") }
+    /** Un file illeggibile, così com'è: magari un'altra versione lo capisce. */
+    fun exportBroken(file: File, to: Uri, done: (String) -> Unit) = viewModelScope.launch {
+        done(runCatching { write(to, withContext(Dispatchers.IO) { file.readText() }) }.fold({ "File salvato." }, { "File non salvato: ${it.message}" }))
     }
+    fun forgetBroken() = viewModelScope.launch { broken.forEach { diary.forget(it) } }
+
+    private suspend fun write(to: Uri, text: String) = withContext(Dispatchers.IO) {
+        val out = getApplication<Application>().contentResolver.openOutputStream(to, "wt") ?: throw IOException("file non scrivibile")
+        out.use { it.write(text.encodeToByteArray()) }
+    }
+
+    /** Legge una copia senza toccare niente: prima di sostituire i dati si vede cosa c'è dentro. */
+    fun open(from: Uri, done: (Reading) -> Unit, refused: (String) -> Unit) = viewModelScope.launch {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val input = getApplication<Application>().contentResolver.openInputStream(from) ?: throw IOException()
+                AppData.fromBackup(input.use { it.readBytes().decodeToString() })
+            }
+        }.onSuccess(done).onFailure { refused(if (it is BackupException) it.message!! else "Non riesco a leggere questo file.") }
+    }
+
+    fun restore(copy: Reading, done: (String) -> Unit) = replace("Dati ripristinati.", done) { diary.replace(copy.data) }
+    fun undoRestore(done: (String) -> Unit) = replace("Sono tornati i dati di prima.", done) { diary.undo() }
+
+    private fun replace(good: String, done: (String) -> Unit, job: suspend () -> Unit) = viewModelScope.launch {
+        workout.forget()
+        done(runCatching { job() }.onFailure { Log.e(TAG, "Sostituzione non riuscita", it) }.fold({ good }, { "Non riuscito: i dati sono rimasti quelli di prima." }))
+    }
+
+    /** Sceglie la cartella delle copie automatiche e ne fa subito una; null per smettere. */
+    fun copyTo(folder: Uri?) = viewModelScope.launch {
+        runCatching { Copies.choose(getApplication(), folder) }.onFailure { Log.w(TAG, "Cartella non utilizzabile", it) }
+        if (folder != null) Copies.run(getApplication())
+        copies = withContext(Dispatchers.IO) { copyState() }
+    }
+
+    private fun copyState() = CopyState(Copies.name(getApplication()), local.copiedAt, local.copyFailed)
 
     private companion object { const val TAG = "Fulcro" }
 }

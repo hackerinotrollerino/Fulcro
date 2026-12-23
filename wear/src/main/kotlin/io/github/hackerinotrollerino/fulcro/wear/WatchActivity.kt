@@ -8,7 +8,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -19,14 +18,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -35,7 +39,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -43,6 +49,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.wear.ambient.AmbientLifecycleObserver
+import androidx.wear.compose.foundation.rememberActiveFocusRequester
+import androidx.wear.compose.foundation.rotary.RotaryScrollableDefaults
+import androidx.wear.compose.foundation.rotary.rotaryScrollable
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
@@ -54,6 +64,7 @@ import androidx.wear.compose.material3.EdgeButtonSize
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ProgressIndicatorDefaults
+import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TimeText
 import androidx.wear.compose.material3.dynamicColorScheme
@@ -69,6 +80,12 @@ import kotlinx.coroutines.launch
 
 class WatchActivity : ComponentActivity() {
     private var denied by mutableStateOf(false)
+    /** Schermo in modalità ambiente: poca luce, niente colori e niente che si muove. */
+    private var ambient by mutableStateOf(false)
+    private val dimmer = AmbientLifecycleObserver(this, object : AmbientLifecycleObserver.AmbientLifecycleCallback {
+        override fun onEnterAmbient(ambientDetails: AmbientLifecycleObserver.AmbientDetails) { ambient = true }
+        override fun onExitAmbient() { ambient = false }
+    })
     private val needed = buildList {
         add(if (Build.VERSION.SDK_INT >= 36) "android.permission.health.READ_HEART_RATE" else Manifest.permission.BODY_SENSORS)
         add(Manifest.permission.ACTIVITY_RECOGNITION)
@@ -78,12 +95,17 @@ class WatchActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContent {
             // I colori del quadrante scelto, come nelle app dei Pixel Watch.
             MaterialTheme(dynamicColorScheme(this) ?: ColorScheme()) {
                 val s by HeartService.state.collectAsStateWithLifecycle()
-                AppScaffold(timeText = { if (s.view?.totalMs == null && s.view?.score == null) TimeText() }) { Watch(denied) { request() } }
+                // Acceso solo mentre ci si allena. Leggendo il battito da soli lo schermo si abbassa e il numero resta visibile; a riposo si spegne come sempre.
+                val training = s.running && s.view != null && s.view?.phase != Phase.FINE
+                val window = LocalView.current
+                DisposableEffect(training) { window.keepScreenOn = training; onDispose { window.keepScreenOn = false } }
+                DisposableEffect(s.running) { if (s.running) lifecycle.addObserver(dimmer); onDispose { lifecycle.removeObserver(dimmer); ambient = false } }
+                if (ambient && s.running) Dim(s)
+                else AppScaffold(timeText = { if (s.view?.totalMs == null && s.view?.score == null) TimeText() }) { Watch(denied) { request() } }
             }
         }
         if (savedInstanceState == null) open(intent)
@@ -121,9 +143,21 @@ class WatchActivity : ComponentActivity() {
     }
 }
 
+/** La modalità ambiente: solo il battito e cosa sta succedendo. */
+@Composable
+private fun Dim(s: WatchState) {
+    val stop = s.alarm || s.symptom || s.view?.phase == Phase.FERMO
+    Column(Modifier.fillMaxSize().background(Color.Black).padding(24.dp), Arrangement.spacedBy(6.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+        Text(if (stop) "Fermati e siediti" else s.view?.title ?: "Fulcro", color = Color.LightGray, maxLines = 1, style = MaterialTheme.typography.titleMedium)
+        Text(s.bpm?.toString() ?: "--", color = Color.White, fontSize = 44.sp, lineHeight = 44.sp, fontWeight = FontWeight.Light)
+        Text(s.problem ?: "battiti", color = Color.LightGray, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
 @Composable
 private fun Watch(denied: Boolean, onStart: () -> Unit) {
     val s by HeartService.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     if (!s.running) return Idle(denied, onStart)
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(Unit) { while (true) { now = SystemClock.elapsedRealtime(); delay(250) } }
@@ -141,8 +175,8 @@ private fun Watch(denied: Boolean, onStart: () -> Unit) {
         view == null -> "Avvia la sessione dal telefono"
         else -> view.detail
     }
-    // Con l'allarme acceso l'unico tasto possibile e' quello per ripartire, deciso dal telefono.
-    val action = if (s.symptom) "Chiudi" else view?.action?.takeIf { !alone && (!stop || view.phase == Phase.FERMO) }
+    // Con l'allarme acceso l'unico tasto possibile e' quello per ripartire, deciso dal telefono. Senza sessione si può solo smettere di leggere.
+    val action = if (s.symptom) "Chiudi" else if (view == null) "Ferma" else view.action?.takeIf { !alone && (!stop || view.phase == Phase.FERMO) }
     val colors = MaterialTheme.colorScheme
     val color = if (view?.phase == Phase.RECUPERO) colors.secondary else colors.primary
     val ink = if (stop) colors.onErrorContainer else colors.onBackground
@@ -163,7 +197,7 @@ private fun Watch(denied: Boolean, onStart: () -> Unit) {
             }
             if (view != null && view.phase != Phase.FINE && !s.symptom) CompactButton({ HeartService.send(Command.SINTOMO) }, colors = ButtonDefaults.childButtonColors(contentColor = ink)) { Text("Non sto bene") }
         }
-        if (action != null) EdgeButton({ if (s.symptom) HeartService.closeSymptom() else HeartService.send(Command.AVANTI) }, Modifier.align(Alignment.BottomCenter), buttonSize = EdgeButtonSize.Small,
+        if (action != null) EdgeButton({ if (s.symptom) HeartService.closeSymptom() else if (view == null) HeartService.stop(context) else HeartService.send(Command.AVANTI) }, Modifier.align(Alignment.BottomCenter), buttonSize = EdgeButtonSize.Small,
             colors = if (stop) ButtonDefaults.buttonColors(colors.error, colors.onError) else if (view?.phase == Phase.SERIE) ButtonDefaults.filledTonalButtonColors() else ButtonDefaults.buttonColors()) {
             Text(action, style = MaterialTheme.typography.titleMedium)
         }
@@ -191,12 +225,17 @@ private fun Idle(denied: Boolean, onStart: () -> Unit) {
     val context = LocalContext.current
     var allowed by remember { mutableStateOf(context.packageManager.canRequestPackageInstalls()) }
     val settings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { allowed = context.packageManager.canRequestPackageInstalls() }
-    Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.spacedBy(10.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+    val scroll = rememberScrollState()
+    // Scorre, anche con la corona: su uno schermo rotondo l'ultimo tasto finirebbe tagliato. Se c'è posto resta tutto al centro.
+    ScreenScaffold(scroll) { BoxWithConstraints(Modifier.fillMaxSize()) { Column(
+        Modifier.fillMaxSize().rotaryScrollable(RotaryScrollableDefaults.behavior(scroll), rememberActiveFocusRequester()).verticalScroll(scroll).heightIn(min = maxHeight).padding(horizontal = 24.dp, vertical = 36.dp),
+        Arrangement.spacedBy(10.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
+    ) {
         Text("Fulcro", style = MaterialTheme.typography.titleLarge)
         Text(if (denied) "Senza il permesso del battito non posso avvisarti." else "Avvia la sessione dal telefono: qui parte da sola.", textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
         Button(onStart) { Text("Leggi il battito") }
         if (allowed) Text(if (update is UpdateState.Ready) "Aggiornamento pronto" else "Versione ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelSmall)
         // Serve una volta sola: senza, Android non lascia che l'app si aggiorni.
         else CompactButton({ settings.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))) }, colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onBackground)) { Text("Permetti aggiornamenti") }
-    }
+    } } }
 }
