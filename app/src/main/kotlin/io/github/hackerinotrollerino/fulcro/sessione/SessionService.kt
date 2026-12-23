@@ -1,7 +1,6 @@
 package io.github.hackerinotrollerino.fulcro.sessione
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
@@ -43,15 +42,13 @@ class SessionService : Service() {
         val view = workout.view()
         runCatching { ServiceCompat.startForeground(this, ID, notification(this, view), ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH) }
             .onFailure { Log.w(TAG, "Servizio non avviato", it); stopSelf() }
-        if (view == null || !wanted) stopSelf() else keepAwake(view)
+        if (view == null || !wanted) stopSelf() else keepAwake(workout.counting)
         return START_NOT_STICKY
     }
 
-    /** Il processore resta sveglio solo mentre c'è qualcosa da contare o un battito da sorvegliare. Con un tetto, per sicurezza. */
-    @SuppressLint("WakelockTimeout")
-    private fun keepAwake(view: WatchView) {
-        val counting = view.phase == Phase.SERIE || view.phase == Phase.RECUPERO || view.phase == Phase.FERMO
-        if (counting && view.detail != "In pausa") wake.acquire(30 * 60_000L) else if (wake.isHeld) wake.release()
+    /** Il processore resta sveglio solo mentre c'è qualcosa da contare. Con un tetto, per sicurezza. */
+    private fun keepAwake(counting: Boolean) {
+        if (counting) wake.acquire(30 * 60_000L) else if (wake.isHeld) wake.release()
     }
 
     /** L'app è stata tolta dalle recenti: la sessione si mette da parte e si ritrova alla prossima apertura. */
@@ -61,7 +58,7 @@ class SessionService : Service() {
     }
 
     override fun onDestroy() {
-        running = null
+        if (running === this) running = null
         if (wake.isHeld) wake.release()
         super.onDestroy()
     }
@@ -78,12 +75,12 @@ class SessionService : Service() {
         /** Falso se la sessione è finita prima che il servizio facesse in tempo a partire. */
         private var wanted = false
 
-        fun show(context: Context, view: WatchView) {
+        fun show(context: Context, view: WatchView, counting: Boolean) {
             wanted = true
             val service = running
             if (service == null) return runCatching { ContextCompat.startForegroundService(context, Intent(context, SessionService::class.java)) }
                 .onFailure { Log.w(TAG, "Servizio non avviato", it) }.let { }
-            service.keepAwake(view)
+            service.keepAwake(counting)
             if (Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
                 NotificationManagerCompat.from(context).notify(ID, notification(context, view))
         }
@@ -91,6 +88,8 @@ class SessionService : Service() {
         fun stop() {
             wanted = false
             running?.stopSelf()
+            // Da qui in poi non conta più: una sessione che parte subito dopo deve avviarne uno nuovo.
+            running = null
         }
 
         private fun notification(context: Context, view: WatchView?): Notification {

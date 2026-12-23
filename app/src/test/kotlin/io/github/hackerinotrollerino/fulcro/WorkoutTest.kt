@@ -43,6 +43,7 @@ class WorkoutTest {
         var ticks = 0
         var ended = 0
         var closed = 0
+        var awake = false
         override fun open(voice: Boolean) = Unit
         override fun voice(on: Boolean) = Unit
         override fun say(text: String) { said += text }
@@ -50,7 +51,7 @@ class WorkoutTest {
         override fun tick() { ticks++ }
         override fun quiet() = Unit
         override fun buzz(times: Int, alarm: Boolean) { if (alarm) alarms++ }
-        override fun show(view: WatchView) { shown += view }
+        override fun show(view: WatchView, counting: Boolean) { shown += view; awake = counting }
         override fun send(view: WatchView) { sent += view }
         override fun finished() { ended++ }
         override fun close() { closed++ }
@@ -114,6 +115,21 @@ class WorkoutTest {
         clock.at += 3_600_000; back.closePending()
         assertNull(back.pending); assertEquals(1, later.data.history.size); assertFalse(later.data.sessions.single().completed); assertEquals(0, later.data.sessions.single().minutes)
         assertNull(workout(diary()).pending)
+    }
+
+    @Test fun `se si interrompe proprio mentre finisce non la si ritrova due volte`() {
+        w.start(plan); w.command(Command.AVANTI); w.go(20); w.command(Command.AVANTI)
+        val left = diary.session()
+        w.act { it.end() }
+        diary.keep(left)
+        assertNull(workout(diary()).pending)
+    }
+
+    @Test fun `il telefono resta sveglio solo quando c'è da contare`() {
+        w.start(plan); assertFalse(ear.awake)
+        w.command(Command.AVANTI); assertTrue(ear.awake)
+        w.pause(); assertFalse(ear.awake); w.pause(); assertTrue(ear.awake)
+        w.command(Command.AVANTI); assertTrue("anche nel recupero", ear.awake); w.go(61); assertFalse(ear.awake)
     }
 
     @Test fun `senza nessuna serie non resta niente in sospeso`() {

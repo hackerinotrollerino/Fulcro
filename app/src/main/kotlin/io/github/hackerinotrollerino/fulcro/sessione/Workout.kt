@@ -43,8 +43,8 @@ interface Outside {
     fun tick()
     fun quiet()
     fun buzz(times: Int, alarm: Boolean = false)
-    /** Nella notifica. Finché c'è, Android non congela l'app. */
-    fun show(view: WatchView)
+    /** Nella notifica. Finché c'è, Android non congela l'app. Con [counting] il telefono non si addormenta nemmeno a schermo spento. */
+    fun show(view: WatchView, counting: Boolean)
     /** All'orologio. */
     fun send(view: WatchView)
     /** Finita: resta aperto solo il riepilogo. */
@@ -66,7 +66,7 @@ class Workout(private val diary: Diary, private val out: Outside, private val cl
     /** Chiesto dall'orologio: la schermata apre l'elenco dei sintomi. */
     var askSymptom by mutableStateOf(false)
     /** Una sessione lasciata a metà, da riprendere o da chiudere. */
-    var pending by mutableStateOf(diary.session()?.takeIf { it.records.isNotEmpty() })
+    var pending by mutableStateOf(diary.session()?.takeIf { s -> s.records.isNotEmpty() && diary.data.sessions.none { it.startedAt == s.startedAt } })
         private set
 
     private var before: List<SetRecord> = emptyList()
@@ -277,12 +277,13 @@ class Workout(private val diary: Diary, private val out: Outside, private val cl
     }
 
     private fun finish(r: SessionRunner) {
-        diary.keep(null)
         if (!saved && r.records.isNotEmpty()) {
             saved = true
             diary.add(r.summary(clock.now()), before + r.records)
             settle(r)
         }
+        // Solo dopo averla salvata: se Android chiude proprio qui, meglio trovarla due volte che nessuna.
+        diary.keep(null)
         out.finished()
     }
 
@@ -302,9 +303,13 @@ class Workout(private val diary: Diary, private val out: Outside, private val cl
         if (!changed && now - sentAt < RIPETI_MS) return
         sent = view
         sentAt = now
-        if (changed && view.phase != Phase.FINE) out.show(view)
+        if (changed && view.phase != Phase.FINE) out.show(view, counting(r.state))
         out.send(view)
     }
+
+    /** Vero se c'è un conto da tenere o un battito da sorvegliare; falso se si aspetta un tocco. */
+    private fun counting(s: SessionState) = s.pausedAt == null && s.phase != Phase.PRONTO && s.phase != Phase.FINE
+    val counting get() = live?.let(::counting) == true
 
     /** Come si presenta la sessione al polso e nella notifica; null se non ce n'è una. */
     fun view(): WatchView? = runner?.let(::view)

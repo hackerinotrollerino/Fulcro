@@ -53,7 +53,7 @@ class PhoneSide(private val app: FulcroApp) : Outside {
         else vibrator.vibrate(effect)
     }
 
-    override fun show(view: WatchView) = SessionService.show(app, view)
+    override fun show(view: WatchView, counting: Boolean) = SessionService.show(app, view, counting)
     override fun send(view: WatchView) { app.scope.launch { app.link.send(view) } }
 
     override fun finished() {
