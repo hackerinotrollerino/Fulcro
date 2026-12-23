@@ -520,7 +520,7 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
         if (renderer.beginFrame(target, now)) {
             renderer.render(view)
             renderer.endFrame()
-            drawn++
+            if (++drawn == TIDY) ambient.tidy()
             // Niente si muove e lo schermo mostra già tutto: ci si ferma finché qualcosa non cambia.
             if (ready && --pending <= 0) rest()
         } else engine.flush()
@@ -662,6 +662,8 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
     private companion object {
         /** Fotogrammi disegnati dopo che tutto si è fermato: il primo può non arrivare allo schermo. */
         const val SETTLE = 4
+        /** Dopo quanti fotogrammi la scheda grafica ha di sicuro finito di preparare la luce. */
+        const val TIDY = 60
         const val FAST_NS = 16_666_667L
         const val SLOW_NS = 33_333_333L
         /** Lo schermo non batte mai esattamente al tempo giusto. */
