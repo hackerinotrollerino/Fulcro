@@ -150,7 +150,7 @@ private fun Dim(s: WatchState) {
     Column(Modifier.fillMaxSize().background(Color.Black).padding(24.dp), Arrangement.spacedBy(6.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
         Text(if (stop) "Fermati e siediti" else s.view?.title ?: "Fulcro", color = Color.LightGray, maxLines = 1, style = MaterialTheme.typography.titleMedium)
         Text(s.bpm?.toString() ?: "--", color = Color.White, fontSize = 44.sp, lineHeight = 44.sp, fontWeight = FontWeight.Light)
-        Text(s.problem ?: "battiti", color = Color.LightGray, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
+        Text(s.problem ?: s.view?.detail ?: "battiti", color = Color.LightGray, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
