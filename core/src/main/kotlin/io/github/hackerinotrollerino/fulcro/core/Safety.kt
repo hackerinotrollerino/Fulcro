@@ -11,8 +11,11 @@ enum class Drive(val label: String, val note: String, val effort: Effort, val ma
 
 /** [maxHeartRate] è facoltativo e lo decide l'utente: l'app non lo calcola con formule per età. */
 @Serializable
-data class Limits(val drive: Drive = Drive.NORMALE, val maxHeartRate: Int? = null)
+data class Limits(val drive: Drive = Drive.NORMALE, val maxHeartRate: Int? = null) {
+    companion object { val HEART = 60..220 }
+}
 
+@Serializable
 data class Policy(val maxEffort: Effort, val maxRpe: Int, val maxHeartRate: Int?, val strength: Boolean = true, val notes: List<String> = emptyList())
 
 enum class HeartStatus { SCONOSCIUTO, OK, VICINO, OLTRE }

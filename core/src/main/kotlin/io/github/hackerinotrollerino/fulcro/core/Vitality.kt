@@ -24,7 +24,7 @@ class Vitality private constructor(val days: List<Day>, private val today: Local
 
     /** Quanto salirebbe finendo la sessione di oggi, e quanto scenderebbe senza. */
     val gain: Int by lazy { (data.plan(today) as? Plan.Session)?.let(::gain) ?: 0 }
-    val loss: Int get() = if (doneToday) 0 else -next(days, today, null, frozen = false).change
+    val loss: Int by lazy { if (doneToday) 0 else -next(days, today, null, frozen = data.stopped(today)).change }
 
     /** Quanto salirebbe finendo [plan], anche dopo quello che oggi è già stato fatto. */
     fun gain(plan: Plan.Session): Int {
@@ -82,8 +82,14 @@ class Vitality private constructor(val days: List<Day>, private val today: Local
             return Day(date, from + change, change, kind)
         }
 
-        /** Rifatta ogni volta dal diario: non c'è un numero da salvare che possa andare fuori posto. */
-        fun of(d: AppData, today: LocalDate): Vitality {
+        private class Memo(val data: AppData, val today: LocalDate, val result: Vitality)
+        @Volatile private var memo: Memo? = null
+
+        /** Ricavata dal diario: non c'è un numero da salvare che possa andare fuori posto. Si rifà solo quando cambiano i dati. */
+        fun of(d: AppData, today: LocalDate): Vitality =
+            memo?.takeIf { it.data === d && it.today == today }?.result ?: count(d, today).also { memo = Memo(d, today, it) }
+
+        private fun count(d: AppData, today: LocalDate): Vitality {
             val trained = d.sessions.filter { it.counts && it.date <= today }.map { it.date }.toSet()
             val days = mutableListOf<Day>()
             var day = trained.minOrNull() ?: return Vitality(days, today, d)

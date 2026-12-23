@@ -95,10 +95,83 @@ class SessionTest {
         r.correct(7); assertEquals(7, r.records.single().done); assertEquals(17, r.records.single().rpe)
     }
 
-    @Test fun `il recupero del battito si misura solo a un minuto di riposo`() {
+    @Test fun `il recupero del battito si misura a mezzo minuto di riposo`() {
         val r = runner(); r.start(0); r.heart(39_000, 120); r.finishSet(40_000)
-        r.heart(70_000, 110); assertNull(r.records.single().recovery60)
-        r.heart(101_000, 95); assertEquals(25, r.records.single().recovery60)
+        r.heart(60_000, 110); assertNull(r.records.single().recovery30)
+        r.heart(71_000, 95); assertEquals(25, r.records.single().recovery30)
+        r.heart(80_000, 90); assertEquals("vale la prima misura", 25, r.records.single().recovery30)
+    }
+
+    @Test fun `non sto bene registra una stima prudente, non la serie intera`() {
+        val r = runner(); r.start(0); r.abortSet(3_000)
+        assertEquals(0, r.records.single().done); assertTrue(r.records.single().stopped); assertEquals(Phase.RECUPERO, r.state.phase)
+        r.skipRest(4_000); r.start(4_000); r.abortSet(24_000)
+        assertEquals("quattro secondi a ripetizione", 5, r.records.last().done)
+        r.skipRest(25_000); r.start(25_000); r.abortSet(28_000)
+        assertEquals("mentre ci si mette in posizione non si registra niente", 2, r.records.size); assertEquals(Phase.PRONTO, r.state.phase)
+        r.start(30_000); r.abortSet(55_000); assertEquals(20, r.records.last().done)
+        val long = runner(); long.start(0); long.abortSet(500_000); assertEquals("mai oltre l'obiettivo", 14, long.records.single().done)
+        val paused = runner(); paused.start(0); paused.pause(8_000); paused.abortSet(90_000); assertEquals("la pausa non conta", 2, paused.records.single().done)
+    }
+
+    @Test fun `completata vuol dire tutte le serie previste`() {
+        fun play(act: (SessionRunner, Int, Long) -> Unit): SessionRunner {
+            val r = runner(); var now = 0L; var i = 0
+            while (r.state.phase != Phase.FINE && i < 20) { r.start(now); now += 70_000; act(r, i++, now); if (r.state.phase == Phase.RECUPERO) r.skipRest(now) }
+            return r
+        }
+        assertTrue(play { r, _, now -> r.finishSet(now) }.summary(300_000).completed)
+        assertFalse("chiusa dopo due serie", play { r, i, now -> r.finishSet(now); if (i == 1) r.end() }.summary(300_000).completed)
+        assertFalse("un esercizio saltato", play { r, i, now -> if (i == 2) r.skipExercise(now) else r.finishSet(now) }.summary(300_000).completed)
+        assertFalse("una serie interrotta", play { r, i, now -> if (i == 0) r.abortSet(now) else r.finishSet(now) }.summary(300_000).completed)
+        assertEquals(2 * 14 * 4 + 60 + 40, play { r, _, now -> r.finishSet(now) }.summary(300_000).worked)
+    }
+
+    @Test fun `il limite superato nell'ultima serie passa comunque dalla fermata`() {
+        val r = runner(); repeat(2) { r.skipExercise(0) }
+        r.start(0); r.heart(10_000, 140); r.heart(13_000, 140)
+        assertEquals(Phase.FERMO, r.state.phase); assertTrue(r.state.last); assertTrue(r.records.single().overLimit)
+        r.resume(20_000); assertEquals("prima il battito deve scendere", Phase.FERMO, r.state.phase)
+        r.heart(80_000, 100); r.resume(80_000); assertEquals(Phase.FINE, r.state.phase)
+    }
+
+    @Test fun `una sessione messa da parte riprende dalla serie che mancava`() {
+        val r = runner(); r.start(0); r.heart(1_000, 100); r.finishSet(60_000); r.rate(11); r.skipRest(90_000); r.start(90_000)
+        val saved = SavedSession.fromJson(r.save(7).toJson())!!
+        assertEquals(7, saved.before); assertEquals(90_000L, saved.savedAt); assertEquals("squat", saved.items.first().id)
+        val back = SessionRunner.restore(saved, 690_000)!!
+        assertEquals(r.records, back.records); assertEquals(Phase.PRONTO, back.state.phase); assertEquals(2, back.state.set); assertNull(back.state.bpm)
+        back.start(700_000); back.finishSet(760_000); back.end()
+        val sum = back.summary(760_000)
+        assertEquals(0L, sum.startedAt); assertEquals("i dieci minuti fuori non contano", 600_000L, sum.away); assertEquals(2, sum.minutes)
+        assertEquals(1, saved.closed().heart.size); assertEquals(90_000L, saved.closed().endedAt); assertFalse(saved.closed().completed)
+        assertNull("un esercizio che non c'è più", SessionRunner.restore(saved.copy(items = saved.items.map { it.copy(id = "boh") }), 0))
+        assertNull(SavedSession.fromJson("{}")); assertNull(SavedSession.fromJson("boh"))
+    }
+
+    @Test fun `una sessione messa da parte durante la fermata resta ferma`() {
+        val r = runner(); r.start(0); r.heart(0, 140); r.heart(3_000, 140)
+        val back = SessionRunner.restore(r.save(0), 30_000)!!
+        assertEquals(Phase.FERMO, back.state.phase); assertFalse(back.canResume(30_000)); assertTrue(back.canResume(190_000))
+    }
+
+    @Test fun `si accorge di essere stata dimenticata`() {
+        val r = runner(); assertEquals(5_000L, r.idle(5_000)); r.start(10_000); r.pause(40_000)
+        assertEquals(20_000L, r.idle(60_000)); r.unpause(60_000); assertEquals(30_000L, r.idle(60_000))
+    }
+
+    @Test fun `il ritmo conta le ripetizioni dopo essersi messi in posizione`() {
+        val r = runner(); assertNull(r.paced(0)); r.start(0)
+        assertEquals(listOf(0, 0, 1, 5, 14, 14), listOf(4_000L, 8_999L, 9_000L, 25_000L, 61_000L, 500_000L).map(r::paced))
+        assertEquals(listOf(null, null, "5", "10", "Ultima.", "Finite."), listOf(0, 4, 5, 10, 13, 14).map { Coach.count(r, it) })
+        r.pause(9_000); assertEquals(1, r.paced(90_000))
+        r.skipExercise(90_000); r.start(90_000); assertNull("nelle serie a tempo c'è già il cronometro", r.paced(100_000))
+    }
+
+    @Test fun `si può votare anche quando il recupero è già finito`() {
+        val r = runner(); r.start(0); r.finishSet(40_000); r.tick(100_000)
+        assertEquals(Phase.PRONTO, r.state.phase); assertEquals(0, r.state.toRate)
+        r.rate(17); assertEquals(17, r.records.single().rpe); assertEquals("la prossima serie si accorcia lo stesso", 12, r.state.target)
     }
 
     @Test fun `una serie a tempo interrotta conta solo i secondi fatti`() {
@@ -147,7 +220,7 @@ class SessionTest {
         val r = runner(); r.start(0); r.heart(1_000, 100); r.finishSet(2_000)
         val d = AppData(
             limits = Limits(Drive.INTENSO, 130), test = mapOf(Area.POSTURA to 15), testDate = today, feelings = mapOf(today to 3),
-            history = r.records, sessions = listOf(r.summary(5_000, true)), symptoms = listOf(SymptomRecord(today, Symptom.AFFANNO)),
+            history = r.records, sessions = listOf(r.summary(5_000)), symptoms = listOf(SymptomRecord(today, Symptom.AFFANNO)),
             health = listOf(DayHealth(today, 400, 60, 45.5)), voice = false, hidden = setOf("salute"),
         )
         assertEquals(d, AppData.fromJson(d.toJson()))
@@ -159,7 +232,7 @@ class SessionTest {
     @Test fun `chi inizia non fa mai tre serie`() {
         val d = AppData(minutes = 45)
         assertTrue((d.plan(today) as Plan.Session).items.all { it.sets <= 2 })
-        assertTrue((d.copy(minutes = 25).plan(today) as Plan.Session).items.count { it.block == Block.PRINCIPALE } <= 5)
+        assertTrue((d.copy(minutes = 25).plan(today) as Plan.Session).items.count { it.block == Block.PRINCIPALE } <= 7)
         val done = (1L..3L).map { SetRecord("ponte", today.minusDays(it * 3), 8, 8, 11) }
         assertTrue((d.copy(history = done).plan(today) as Plan.Session).items.any { it.sets == 3 })
     }
@@ -180,6 +253,8 @@ class SessionTest {
         assertEquals(v, Wire.decode(Wire.encode(v))); assertNull(Wire.decode("boh".encodeToByteArray()))
         assertEquals(88, Wire.decodeBpm(Wire.encode(88))); assertNull(Wire.decodeBpm(Wire.encode(0)))
         assertEquals(Command.SINTOMO, Wire.decodeCommand(Wire.encode(Command.SINTOMO)))
+        val beats = listOf(90 to 4_000L, 141 to 0L)
+        assertEquals(beats, Wire.decodeBeats(Wire.encode(beats))); assertEquals(listOf(70 to 0L), Wire.decodeBeats("9999,0;70,0;70,-5;boh;1,2,3".encodeToByteArray()))
     }
 
     @Test fun `test iniziale copre esercizi esistenti e senza salti intensi`() {

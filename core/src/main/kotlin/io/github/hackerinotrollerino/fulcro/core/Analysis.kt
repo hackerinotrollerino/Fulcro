@@ -43,10 +43,15 @@ object Analysis {
             ?.let { l -> parts += l.map { 1 - it.done.toDouble() / it.target }.average() to 0.2 }
         if (restingHr != null) sets.mapNotNull { it.hrAvg }.takeIf { it.isNotEmpty() }
             ?.let { parts += (it.average() - restingHr) / 70 to 0.2 }
-        sets.mapNotNull { it.recovery60 }.takeIf { it.isNotEmpty() }?.let { parts += 1 - it.average() / 30 to 0.15 }
+        // In mezzo minuto il battito scende di poco più della metà che in uno intero.
+        sets.mapNotNull { s -> s.recovery30?.let { it / 18.0 } ?: s.recovery60?.let { it / 30.0 } }.takeIf { it.isNotEmpty() }?.let { parts += 1 - it.average() to 0.15 }
         if (parts.isEmpty()) return null
         return parts.sumOf { (v, w) -> v.coerceIn(0.0, 1.0) * w } / parts.sumOf { it.second }
     }
+
+    /** Ogni giorno la media dei sette fino a quello: nelle misure che ballano si vede dove si sta andando. */
+    fun rolling(points: List<Pair<LocalDate, Double>>): List<Pair<LocalDate, Double>> =
+        points.map { (day, _) -> day to points.filter { it.first <= day && it.first > day.minusDays(7) }.map { it.second }.average() }
 
     fun trend(sets: List<SetRecord>, restingHr: Int?): Trend {
         val days = sets.groupBy { it.date }.toSortedMap().values.mapNotNull { fatigue(it, restingHr) }

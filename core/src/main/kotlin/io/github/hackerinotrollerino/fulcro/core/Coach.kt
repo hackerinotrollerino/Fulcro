@@ -13,6 +13,14 @@ object Coach {
         Phase.FINE -> "Sessione finita. Ottimo lavoro."
     }
 
+    /** Il conteggio delle ripetizioni: ogni cinque, a metà quando ci sono due lati, e l'ultima. [rep]: quante ne sono passate. */
+    fun count(r: SessionRunner, rep: Int): String? = when {
+        rep == r.total -> "Finite."
+        rep == r.total - 1 -> "Ultima."
+        r.item.exercise.dose.perSide -> if (rep == r.state.target) "Metà." else null
+        else -> "$rep".takeIf { rep > 0 && rep % 5 == 0 }
+    }
+
     /** Nelle serie a tempo, quando inizia un nuovo momento. */
     fun step(step: Step): String? = when (step) { Step.PREPARATI -> null; Step.TIENI -> "Via!"; Step.CAMBIA -> "Cambia lato." }
 }

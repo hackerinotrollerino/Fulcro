@@ -35,19 +35,19 @@ object Catalog {
             "piegamenti_ginocchia", "Flessioni sulle ginocchia", SPINTA, MODERATO, setOf(PETTO), setOf(SPALLE, BRACCIA, ADDOME), setOf(TAPPETINO),
             Dose.Reps(6, 15),
             listOf("Mani a terra poco più larghe delle spalle, ginocchia a terra.", "Scendi in un blocco solo.", "Spingi via il pavimento."),
-            ESPIRA_SFORZO, listOf("Spingere il collo in avanti", "Trattenere il respiro"), easier = "piegamenti_tavolo",
+            ESPIRA_SFORZO, listOf("Spingere il collo in avanti", "Trattenere il respiro"), easier = "piegamenti_tavolo", stepping = true,
         ),
         Exercise(
             "piegamenti_tavolo", "Flessioni al tavolo", SPINTA, MODERATO, setOf(PETTO), setOf(SPALLE, BRACCIA, ADDOME), setOf(TAVOLO),
             Dose.Reps(8, 15),
             listOf("Mani sul bordo di un tavolo pesante, appoggiato al muro.", "Corpo dritto dalla testa ai talloni.", "Scendi col petto verso il bordo e spingi."),
-            ESPIRA_SFORZO, listOf("Usare un tavolo che si muove", "Far cadere il bacino"), easier = "piegamenti_muro",
+            ESPIRA_SFORZO, listOf("Usare un tavolo che si muove", "Far cadere il bacino"), easier = "piegamenti_muro", stepping = true,
         ),
         Exercise(
             "piegamenti_muro", "Flessioni al muro", SPINTA, LEGGERO, setOf(PETTO), setOf(SPALLE, BRACCIA), setOf(MURO),
             Dose.Reps(8, 15),
             listOf("Mani al muro all'altezza del petto, un passo indietro.", "Piega i gomiti avvicinando il petto al muro.", "Spingi e torna, corpo sempre dritto."),
-            ESPIRA_SFORZO, listOf("Gomiti troppo larghi", "Bacino che resta indietro"),
+            ESPIRA_SFORZO, listOf("Gomiti troppo larghi", "Bacino che resta indietro"), stepping = true,
         ),
         Exercise(
             "plank", "Plank", CORE, MODERATO, setOf(ADDOME), setOf(OBLIQUI, SPALLE), setOf(TAPPETINO),
@@ -84,19 +84,19 @@ object Catalog {
             Dose.Seconds(15, 30),
             listOf("Avambracci e ginocchia a terra.", "Corpo dritto dalla testa alle ginocchia.", "Stringi addome e glutei e tieni."),
             RESPIRO_LIBERO, listOf("Trattenere il respiro", "Far cadere il bacino"),
-            easier = "bird_dog",
+            easier = "bird_dog", stepping = true,
         ),
         Exercise(
             "dead_bug", "Dead bug", CORE, LEGGERO, setOf(ADDOME), setOf(FLESSORI_ANCA), setOf(TAPPETINO),
             Dose.Reps(6, 12, perSide = true),
             listOf("Sulla schiena, braccia verso il soffitto, ginocchia sopra le anche.", "Allunga braccio e gamba opposti.", "Torna al centro e cambia lato."),
-            ESPIRA_SFORZO, listOf("Staccare la zona lombare da terra", "Andare veloce"),
+            ESPIRA_SFORZO, listOf("Staccare la zona lombare da terra", "Andare veloce"), stepping = true,
         ),
         Exercise(
             "bird_dog", "Bird dog", CORE, LEGGERO, setOf(LOMBARI), setOf(GLUTEI, SPALLE), setOf(TAPPETINO),
             Dose.Reps(5, 10, perSide = true, secondsPerRep = 5),
             listOf("A quattro zampe, schiena piatta.", "Allunga un braccio e la gamba opposta.", "Fermati un attimo in linea e torna."),
-            ESPIRA_SFORZO, listOf("Ruotare il bacino", "Alzare la gamba oltre la schiena"),
+            ESPIRA_SFORZO, listOf("Ruotare il bacino", "Alzare la gamba oltre la schiena"), stepping = true,
         ),
         Exercise(
             "squat", "Squat", GAMBE, MODERATO, setOf(QUADRICIPITI, GLUTEI), setOf(FEMORALI, LOMBARI), emptySet(),
@@ -144,7 +144,7 @@ object Catalog {
             "alzata_sedia", "Alzata dalla sedia", GAMBE, LEGGERO, setOf(QUADRICIPITI, GLUTEI), setOf(FEMORALI), setOf(SEDIA),
             Dose.Reps(8, 15),
             listOf("Siediti a metà sedia, piedi sotto le ginocchia.", "Inclina il busto e alzati.", "Torna a sederti lentamente."),
-            ESPIRA_SFORZO, listOf("Lasciarsi cadere sulla sedia", "Ginocchia che cedono verso l'interno"),
+            ESPIRA_SFORZO, listOf("Lasciarsi cadere sulla sedia", "Ginocchia che cedono verso l'interno"), stepping = true,
         ),
         Exercise(
             "rematore_elastico", "Rematore con elastico", TRAZIONE, LEGGERO, setOf(DORSALI, DORSO_ALTO), setOf(BRACCIA), setOf(ELASTICO, TAPPETINO),
@@ -186,7 +186,7 @@ object Catalog {
             "marcia", "Marcia sul posto", FIATO, LEGGERO, setOf(FLESSORI_ANCA), setOf(QUADRICIPITI, POLPACCI), emptySet(),
             Dose.Seconds(40, 60),
             listOf("In piedi, busto alto.", "Alza un ginocchio alla volta muovendo le braccia.", "Tieni un ritmo vivace."),
-            RESPIRO_LIBERO, listOf("Battere i piedi", "Partire troppo veloce"),
+            RESPIRO_LIBERO, listOf("Battere i piedi", "Partire troppo veloce"), stepping = true,
         ),
         Exercise(
             "angeli_muro", "Angeli al muro", POSTURA, LEGGERO, setOf(DORSO_ALTO), setOf(SPALLE), setOf(MURO),
