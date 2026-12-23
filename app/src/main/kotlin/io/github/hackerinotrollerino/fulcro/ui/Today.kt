@@ -84,6 +84,9 @@ fun TodayScreen(model: AppModel, padding: PaddingValues, onOpen: (Exercise) -> U
         Page("Oggi", padding, today.format(dayFormat).replaceFirstChar(Char::uppercase), list, bottom = 112.dp) {
             item("settimana") { HealthCard(d, today, onHealth) }
             if (model.saveFailed) item("salvataggio") { Trouble("Non riesco a salvare", "Forse lo spazio sul telefono è finito. Finché non riesce, chiudendo l'app perdi le ultime modifiche.", "Riprova", model::retrySave) }
+            model.broken.lastOrNull()?.takeIf { it.name !in d.hidden }?.let { file ->
+                item("illeggibile") { Trouble("Alcuni dati non si leggevano", "Quello che si leggeva è al suo posto. Il file di prima è da parte: lo trovi nel Profilo, in \"I tuoi dati\".", "Ho capito") { model.hide(file.name) } }
+            }
             when (plan) {
                 is Plan.Blocked -> item("pausa") { Blocked(plan, model::clearSymptoms) }
                 is Plan.Session -> {
