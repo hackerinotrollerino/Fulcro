@@ -169,7 +169,8 @@ object Water {
 
     private const val LAST = 23 * 60 + 59
 
-    private fun usual(d: AppData, today: LocalDate, value: (DayHealth) -> Int?): Int? =
+    /** L'ora di sempre, dagli ultimi quattordici giorni. */
+    internal fun usual(d: AppData, today: LocalDate, value: (DayHealth) -> Int?): Int? =
         d.health.filter { it.date > today.minusDays(14) }.mapNotNull { value(it)?.toDouble() }.takeIf { it.size >= 3 }?.medianOrNull()?.let { (it / 5).roundToInt() * 5 }
 
     /** Con le gambe gonfie bere di più può essere sbagliato: finché non è chiarito gli avvisi tacciono. */

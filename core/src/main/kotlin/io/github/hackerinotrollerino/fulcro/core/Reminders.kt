@@ -108,6 +108,7 @@ object Reminders {
         val more = if (before in 1..<week.size) " Più della settimana prima." else ""
         val water = Water.days(d, today, 8).filter { it.date < today && it.ml > 0 }
         val drunk = if (water.size < 3) "" else " Acqua: obiettivo raggiunto ${water.count { it.reached }} giorni su ${water.size}."
-        return Nudge(NudgeKind.RIEPILOGO, "La tua settimana: ${week.size} ${if (week.size == 1) "sessione" else "sessioni"}, $time", trend + more + drunk, 0, v.value)
+        val skin = if (Skin.ready(d)) Skin.kept(d, today.minusDays(1), 7).takeIf { it.days >= 3 }?.let { " Pelle: ${it.evenings} ${if (it.evenings == 1) "sera" else "sere"} su ${it.days}." }.orEmpty() else ""
+        return Nudge(NudgeKind.RIEPILOGO, "La tua settimana: ${week.size} ${if (week.size == 1) "sessione" else "sessioni"}, $time", trend + more + drunk + skin, 0, v.value)
     }
 }
