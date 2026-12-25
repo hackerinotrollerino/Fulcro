@@ -79,7 +79,7 @@ private const val AVVISI_ACQUA = "avvisi-acqua"
 private const val PROFILO_PELLE = "profilo-pelle"
 
 /** Le parti della scheda Cura. */
-private enum class Care(val label: String) { PELLE("Pelle"), ACQUA("Acqua") }
+private enum class Care(val label: String) { ACQUA("Acqua"), PELLE("Pelle") }
 
 class MainActivity : ComponentActivity() {
     private val stage = lazy(LazyThreadSafetyMode.NONE) { Stage(this) }
@@ -143,7 +143,7 @@ private fun Root(model: AppModel) {
     if (model.runner != null) return SessionScreen(model)
     model.pending?.let { Unfinished(it, model.workout::resume, model.workout::closePending) }
     var tab by rememberSaveable { mutableStateOf(Tab.OGGI) }
-    var care by rememberSaveable { mutableStateOf(Care.PELLE) }
+    var care by rememberSaveable { mutableStateOf(Care.ACQUA) }
     val show = { part: Care -> care = part; tab = Tab.CURA }
     /** Schede aperte una dall'altra: indietro torna alla precedente. */
     var open by rememberSaveable { mutableStateOf(listOf<String>()) }
