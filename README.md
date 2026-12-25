@@ -1,6 +1,6 @@
 # Fulcro
 
-App Android personale per allenarsi in casa, a corpo libero o con oggetti comuni, con compagna per Pixel Watch.
+App Android personale per allenarsi in casa e prendersi cura di sé: esercizi a corpo libero o con oggetti comuni, acqua e pelle, con compagna per Pixel Watch.
 
 - 39 esercizi, dalle flessioni ai burpee, con un robot 3D ruotabile che mostra ogni posizione e accende i muscoli al lavoro
 - Test iniziale che decide il livello di partenza, poi varianti sempre più impegnative
@@ -13,6 +13,8 @@ App Android personale per allenarsi in casa, a corpo libero o con oggetti comuni
 - Salute da 0 a 100: sale ogni giorno in cui ti alleni, di più se la sessione è dura, scende poco alla volta quando salti, si ferma se non stai bene. Con traguardi e settimane di fila
 - Acqua: quanto bere ogni giorno in base a peso, sesso, allenamento, calorie bruciate, passi e caldo. Bicchieri distribuiti dal risveglio a due ore prima di dormire, con avviso al polso e tasto "Bevuto"
 - L'orologio avvisa da solo, anche lontano dal telefono: tace se dormi o è in carica, e si adatta a quando ti svegli davvero. Sull'orologio un widget accanto al quadrante, con il tasto per segnare un bicchiere, e un dato per il quadrante; sul telefono widget e scorciatoia
+- Pelle: una routine di pochi passi, mattina e sera, costruita su poche domande. Viso, labbra, barba e capelli. Protezione solare solo nei mesi in cui serve, un trattamento alla volta introdotto piano, e uno stop se irrita o se c'è già una cura del medico
+- Per la pelle anche una guida: cosa cercare in etichetta, le abitudini con quanto sono solide le prove, i miti, i segnali da far vedere al medico. Avviso mattina e sera, anche al polso, con il tasto "Fatto"
 - Promemoria all'ora in cui ti alleni di solito, mai se la sessione è già fatta
 - Aggiornamenti automatici dalle release di questo repository
 
@@ -23,6 +25,15 @@ App Android personale per allenarsi in casa, a corpo libero o con oggetti comuni
 - Mai più di un litro in un'ora, e avvisi in pausa se si segnalano gambe gonfie.
 
 Il rapporto fra calorie e sudore, il 25% e il mezzo litro per il caldo sono scelte di Fulcro, non valori presi da quei documenti.
+
+### Da dove vengono i consigli sulla pelle
+
+- Lavaggio, crema, rasatura e prova sul braccio: [American Academy of Dermatology](https://www.aad.org/public/everyday-care).
+- Brufoli: linee guida [NICE NG198](https://www.nice.org.uk/guidance/ng198/chapter/Recommendations), [AAD 2024](https://pubmed.ncbi.nlm.nih.gov/38300170/) ed [EuroGuiDerm 2025](https://www.guidelines.edf.one/uploads/attachments/cmkmicwv8yrsarwjrzxnr41db-euroguiderm-acne-guideline-long-version.pdf); confronto fra i trattamenti: [Cochrane 2020](https://pubmed.ncbi.nlm.nih.gov/32356369/). Cosa si compra senza ricetta in Italia: [AIFA](https://medicinali.aifa.gov.it).
+- Sole: ci si protegge da indice UV 3 ([OMS](https://www.who.int/news-room/fact-sheets/detail/ultraviolet-radiation)). I mesi vengono da vent'anni di dati [TEMIS/KNMI](https://www.temis.nl/uvradiation/UVarchive/stations_uv.php) a cielo sereno. Effetto sull'invecchiamento: [Hughes 2013](https://pubmed.ncbi.nlm.nih.gov/23732711/).
+- Forfora: [Br J Dermatol 1995](https://pubmed.ncbi.nlm.nih.gov/7718463/). Costanza: [Healthcare 2024](https://pubmed.ncbi.nlm.nih.gov/39685110/).
+
+Le due settimane di sola base, le tappe del trattamento sera per sera, la settimana di pausa quando irrita e l'ordine delle abitudini sono scelte di Fulcro: mettono insieme più fonti, nessuna le prescrive così.
 
 I dati di allenamento e di salute restano sui dispositivi dell'utente. Una copia si può salvare a mano, oppure da sola ogni settimana in una cartella scelta dall'utente.
 
@@ -39,7 +50,7 @@ Dalla [release più recente](https://github.com/hackerinotrollerino/Fulcro/relea
 
 | Cartella | Contenuto |
 |---|---|
-| `core` | Regole di sicurezza, pianificatore, analisi, svolgimento della sessione, idratazione. Kotlin puro, con test |
+| `core` | Regole di sicurezza, pianificatore, analisi, svolgimento della sessione, idratazione, cura della pelle. Kotlin puro, con test |
 | `app` | App del telefono (Compose, Filament, Connessione Salute): dati, sessione e schermate. Con test |
 | `wear` | App dell'orologio (Compose per Wear OS, Health Services) |
 | `updates` | Aggiornamento automatico, comune ai due |
