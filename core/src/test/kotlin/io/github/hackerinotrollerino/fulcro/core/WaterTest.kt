@@ -1,0 +1,240 @@
+package io.github.hackerinotrollerino.fulcro.core
+
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class WaterTest {
+    private val rome = ZoneId.of("Europe/Rome")
+    private val day = LocalDate.of(2026, 12, 16)
+    private fun at(hour: Int, minute: Int = 0, date: LocalDate = day) = date.atTime(hour, minute).atZone(rome).toInstant().toEpochMilli()
+    private fun time(at: Long?): LocalDateTime? = at?.let { java.time.Instant.ofEpochMilli(it).atZone(rome).toLocalDateTime() }
+    private val man = AppData(water = WaterSettings(sex = Sex.UOMO, kilos = 70))
+    private fun plan(d: AppData, today: LocalDate = day) = Water.plan(d, today, rome)
+
+    /** Una sessione di [minutes] minuti con dentro serie da un minuto, tutte dello stesso esercizio. */
+    private fun AppData.trained(id: String, minutes: Int, from: Long = at(18), rpe: Int? = null, date: LocalDate = day): AppData {
+        val e = Catalog.get(id)
+        val target = (1..200).first { e.dose.seconds(it) >= 60 }
+        return copy(sessions = sessions + SessionRecord(date, from, from + minutes * 60_000L, true, worked = minutes * 30),
+            history = history + List((minutes / 2).coerceAtLeast(1)) { SetRecord(id, date, target, target, rpe = rpe, session = from) })
+    }
+    private val soft = Catalog.all.first { it.effort == Effort.LEGGERO }.id
+    private val hard = Catalog.all.first { it.effort == Effort.INTENSO }.id
+
+    // ---- Quanto
+
+    @Test fun `il punto di partenza segue sesso e peso`() {
+        assertEquals(1800, Water.base(AppData()))
+        assertEquals(2000, Water.base(man)); assertEquals(1600, Water.base(AppData(water = WaterSettings(sex = Sex.DONNA))))
+        assertEquals(2300, Water.base(AppData(water = WaterSettings(sex = Sex.UOMO, kilos = 80))))
+        assertEquals("mai sotto e mai sopra il ragionevole", 1400 to 3000, Water.base(AppData(water = WaterSettings(sex = Sex.DONNA, kilos = 35))) to Water.base(AppData(water = WaterSettings(kilos = 200))))
+        assertEquals("vale il peso letto, se non ce n'è uno scritto a mano", 2300 to 2000, Water.base(AppData(water = WaterSettings(sex = Sex.UOMO), kilos = 80)) to Water.base(man.copy(kilos = 80)))
+        assertEquals("l'obiettivo scelto a mano vince", 2500, Water.base(man.copy(water = man.water.copy(goal = 2500))))
+    }
+
+    @Test fun `allenarsi alza l'obiettivo, di più se è lungo e se è duro`() {
+        val goals = listOf(man, man.trained(soft, 20), man.trained(hard, 20), man.trained(hard, 45)).map { Water.goal(it, day).total }
+        assertEquals("$goals", goals.sorted().distinct(), goals)
+        assertTrue("20 minuti leggeri valgono meno di mezzo bicchiere e 45 duri più di due: $goals", goals[1] - 2000 in 50..150 && goals[3] - 2000 in 500..900)
+        assertTrue("conta la fatica dichiarata", Water.sweat(man.trained(soft, 30, rpe = 15), day).single().ml > Water.sweat(man.trained(soft, 30), day).single().ml)
+        assertTrue("chi pesa di più suda di più", Water.sweat(man.copy(water = man.water.copy(kilos = 90)).trained(hard, 30), day).single().ml > Water.sweat(man.trained(hard, 30), day).single().ml)
+        assertEquals("il giorno dopo torna quello di sempre", 2000, Water.goal(man.trained(hard, 45), day.plusDays(1)).total)
+    }
+
+    @Test fun `la sudorazione sta nei valori misurati`() {
+        // ACSM 2007: fra 0,4 e 0,8 litri all'ora da reintegrare per esercizio da moderato a intenso, a 70 chili circa.
+        assertEquals(480, Water.sweat(60, 12.0, 70), 20); assertEquals(780, Water.sweat(60, 17.0, 70), 20); assertEquals(240, Water.sweat(60, 6.0, 70), 20)
+    }
+    private fun assertEquals(expected: Int, real: Int, gap: Int) = assertTrue("$real, atteso $expected", real in expected - gap..expected + gap)
+
+    @Test fun `caldo e colore si aggiungono e la somma ha un tetto`() {
+        assertEquals(2500, Water.goal(man.copy(hot = setOf(day)), day).total)
+        assertEquals(2500, Water.goal(man.copy(shades = mapOf(day to Shade.SCURA)), day).total)
+        val all = man.copy(water = man.water.copy(goal = 4000), hot = setOf(day), shades = mapOf(day to Shade.SCURA)).trained(hard, 90)
+        assertEquals(Water.MOST, Water.goal(all, day).total)
+    }
+
+    @Test fun `gli allenamenti delle altre app contano una volta sola`() {
+        val run = Activity(at(7), at(7, 40), 14, "Corsa")
+        val one = Water.sweat(man.copy(activities = listOf(run)), day, rome)
+        assertEquals("Corsa" to 40, one.single().name to one.single().minutes)
+        assertEquals("la stessa corsa da due app", 1, Water.sweat(man.copy(activities = listOf(run, run.copy(start = at(7, 2), name = "Corsa 2"))), day, rome).size)
+        val session = man.trained(hard, 30).copy(activities = listOf(Activity(at(18), at(18, 32), 12, "Allenamento")))
+        assertNull("la sessione di Fulcro vista anche dall'orologio", Water.sweat(session, day, rome).single().name)
+        assertEquals("quello che avanza conta", listOf(null, "Camminata"), Water.sweat(man.trained(hard, 30).copy(activities = listOf(Activity(at(18, 20), at(19), 9, "Camminata"))), day, rome).map { it.name })
+    }
+
+    // ---- Quando
+
+    @Test fun `gli orari si imparano dal sonno`() {
+        assertEquals(8 * 60 to 21 * 60 + 30, Water.from(man, day) to Water.to(man, day))
+        val night = man.copy(health = (1L..5L).map { DayHealth(day.minusDays(it), 450, woke = 7 * 60 + 2, bed = 10) })
+        assertEquals(7 * 60 to 22 * 60 + 10, Water.from(night, day) to Water.to(night, day))
+        val early = man.copy(health = (1L..5L).map { DayHealth(day.minusDays(it), 450, woke = 6 * 60, bed = -90) })
+        assertEquals("a letto alle 22:30, l'ultimo alle 20:30", 20 * 60 + 30, Water.to(early, day))
+        assertEquals("due notti non bastano", 8 * 60, Water.from(man.copy(health = night.health.take(2)), day))
+        assertEquals("quelli scelti vincono", 9 * 60, Water.from(night.copy(water = night.water.copy(from = 9 * 60)), day))
+        assertTrue("la fine non viene mai prima dell'inizio", Water.to(man.copy(water = man.water.copy(from = 22 * 60, to = 3 * 60)), day) > 22 * 60)
+    }
+
+    /** Una giornata simulata: a ogni avviso si beve oppure no. Torna gli avvisi dati. */
+    private fun live(d: AppData, drinks: (Int) -> Boolean): Pair<List<LocalDateTime>, AppData> {
+        var data = d
+        var ring = 0L
+        var now = at(6)
+        val rings = mutableListOf<LocalDateTime>()
+        while (true) {
+            val next = plan(data).next(now, ring, 0, rome)!!
+            if (Water.date(next, rome) != day) return rings to data
+            assertTrue("gli avvisi vanno sempre avanti", next >= now)
+            now = next
+            ring = next
+            rings += time(next)!!
+            if (drinks(rings.size)) data = data.drink(now + 60_000, data.water.glass, rome).also { now += 60_000 }
+            assertTrue(rings.size < 40)
+        }
+    }
+
+    @Test fun `chi beve a ogni avviso arriva all'obiettivo in tempo e distribuito sulla giornata`() {
+        for (goal in listOf(1400, 1800, 2000, 2300, 3000)) {
+            val (rings, d) = live(man.copy(water = man.water.copy(goal = goal))) { true }
+            assertTrue("$goal: ${Water.drunk(d, day, rome)}", Water.drunk(d, day, rome) in goal..goal + 249)
+            assertEquals("il primo quando ti svegli", day.atTime(8, 0), rings.first())
+            assertTrue("$goal: $rings", rings.last().toLocalTime().let { it.hour * 60 + it.minute } in 18 * 60 + 30..21 * 60 + 30)
+            val gaps = rings.zipWithNext { a, b -> java.time.Duration.between(a, b).toMinutes() }
+            assertTrue("$goal: $gaps", gaps.all { it in 45..181 } && gaps.max() - gaps.min() <= 25)
+        }
+    }
+
+    @Test fun `chi ignora gli avvisi non viene assillato`() {
+        val (rings, _) = live(man) { false }
+        assertTrue("$rings", rings.zipWithNext { a, b -> java.time.Duration.between(a, b).toMinutes() }.all { it >= 60 })
+        assertTrue("${rings.size}", rings.size <= 12)
+        assertTrue("mai dopo l'ultima ora", rings.all { it <= day.atTime(21, 30) })
+    }
+
+    @Test fun `raggiunto l'obiettivo si tace fino a domani`() {
+        val d = man.drink(at(10), 1000, rome).drink(at(14), 1000, rome)
+        assertEquals(day.plusDays(1).atTime(8, 0), time(plan(d).next(at(15), 0, 0, rome)))
+        assertNull(plan(man.copy(water = man.water.copy(on = false))).next(at(15), 0, 0, rome))
+    }
+
+    @Test fun `dopo la sessione l'avviso arriva subito, anche la sera tardi`() {
+        val d = (0..3).fold(man) { d, i -> d.drink(at(9 + 2 * i), 250, rome) }.trained(hard, 30)
+        val end = at(18, 30)
+        assertEquals(day.atTime(18, 35), time(plan(d).next(end + 1000, at(17), 0, rome)))
+        assertEquals(WaterMoment.ALLENAMENTO, plan(d).call(end + 300_000, rome).moment)
+        assertTrue("una volta sola", plan(d).next(end + 300_001, end + 300_000, 0, rome)!! > end + 3_000_000)
+        assertTrue("se hai già bevuto non serve", plan(d.drink(end + 60_000, 250, rome)).next(end + 120_000, at(17), 0, rome)!! > end + 40 * 60_000)
+        assertEquals(day.atTime(22, 35), time(plan(man.trained(hard, 30, at(22))).next(at(22, 31), at(21, 30), 0, rome)))
+    }
+
+    @Test fun `più tardi vuol dire mezz'ora, e bere lo annulla`() {
+        val p = plan(man)
+        val ring = at(11)
+        val later = ring + WaterPlan.LATER
+        assertEquals(later, p.next(ring + 60_000, ring, later, rome))
+        assertTrue("suona anche se arriva con un po' di ritardo", p.due(later + 5_000, ring, later, rome))
+        assertTrue("dopo aver suonato riparte il ritmo normale", p.next(later + 10_000, later + 5_000, later, rome)!! >= later + 3_600_000)
+        assertTrue(plan(man.drink(ring + 120_000, 250, rome)).next(ring + 180_000, ring, later, rome)!! > later)
+        assertEquals("un rinvio di ieri non conta", at(8), p.next(at(7), at(21, 0, day.minusDays(1)), at(21, 30, day.minusDays(1)), rome))
+    }
+
+    @Test fun `mai più di un litro in un'ora`() {
+        val d = man.copy(water = man.water.copy(goal = 3500)).drink(at(10), 500, rome).drink(at(10, 20), 500, rome)
+        assertTrue(plan(d).next(at(10, 21), 0, 0, rome)!! >= at(11, 20)); assertFalse(plan(d).tooFast(at(10, 21)))
+        val more = plan(d.drink(at(10, 30), 250, rome))
+        assertTrue(more.tooFast(at(10, 31))); assertTrue(more.mood(at(10, 31), rome).contains("pausa")); assertFalse(more.tooFast(at(11, 31)))
+    }
+
+    @Test fun `con le gambe gonfie gli avvisi tacciono finché non è chiarito`() {
+        val swollen = SymptomRecord(day, Symptom.GAMBE_GONFIE)
+        assertNull(plan(man.copy(symptoms = listOf(swollen))).next(at(10), 0, 0, rome))
+        assertNotNull(plan(man.copy(symptoms = listOf(swollen.copy(cleared = true)))).next(at(10), 0, 0, rome))
+        assertTrue(plan(man.copy(symptoms = listOf(SymptomRecord(day, Symptom.NAUSEA)))).call(at(12), rome).text.contains("un sorso alla volta"))
+    }
+
+    @Test fun `di notte e a cavallo dell'ora legale si resta nella giornata`() {
+        assertEquals(at(8), plan(man).next(at(2), at(21, 30, day.minusDays(1)), 0, rome))
+        val spring = LocalDate.of(2027, 3, 28)
+        assertEquals(spring.atTime(8, 0), time(plan(man, spring).next(at(1, 30, spring), 0, 0, rome)))
+    }
+
+    // ---- Cosa dire
+
+    @Test fun `le parole seguono il momento`() {
+        fun moment(d: AppData, at: Long) = plan(d).call(at, rome).moment
+        assertEquals(WaterMoment.RISVEGLIO, moment(man, at(8)))
+        assertEquals(WaterMoment.INDIETRO, moment(man, at(16)))
+        assertEquals(WaterMoment.SOLITO, moment(man.drink(at(8), 250, rome).drink(at(10), 250, rome), at(12)))
+        assertEquals(WaterMoment.QUASI, moment(man.drink(at(8), 1750, rome), at(20)))
+        assertEquals(WaterMoment.ULTIMO, moment(man.drink(at(8), 1500, rome), at(21, 30)))
+        assertEquals("Un bicchiere d'acqua. Sei a 0,5 di 2 litri.", plan(man.drink(at(8), 500, rome)).call(at(11), rome).text)
+        assertEquals("Obiettivo raggiunto", plan(man.drink(at(8), 1000, rome).drink(at(12), 1000, rome)).mood(at(15), rome))
+        assertEquals("A buon ritmo: mancano 6 bicchieri", plan(man.drink(at(8), 500, rome)).mood(at(10), rome))
+    }
+
+    @Test fun `i litri si leggono all'italiana`() {
+        assertEquals(listOf("0", "0,25", "1", "1,5", "2,05"), listOf(0, 250, 1000, 1500, 2050).map(Water::litres))
+        assertEquals(listOf("250 ml", "1 litro", "2,25 litri"), listOf(250, 1000, 2250).map(Water::amount))
+    }
+
+    // ---- Storia
+
+    @Test fun `i giorni passati tengono il loro obiettivo`() {
+        val d = man.drink(at(10, 0, day.minusDays(1)), 2000, rome)
+        val heavier = d.copy(water = d.water.copy(goal = 3000))
+        assertEquals(listOf(true, false), Water.days(heavier, day, 7, rome).map { it.reached }); assertEquals(3000, Water.days(heavier, day, 7, rome).last().goal)
+        assertEquals("oggi aperto non interrompe la fila", 1, Water.run(heavier, day, rome))
+        assertTrue(Water.days(man, day, 7, rome).isEmpty())
+    }
+
+    @Test fun `le abitudini si raccontano solo quando c'è qualcosa da dire`() {
+        fun week(vararg hours: Int) = (1L..6L).fold(man) { d, i -> hours.fold(d) { e, h -> e.drink(at(h, 0, day.minusDays(i)), 2000 / hours.size, rome) } }
+        assertNull(Water.habit(man, day, rome))
+        assertTrue(Water.habit(week(8, 10, 12, 14, 16, 18, 20, 21), day, rome)!!.contains("regolarità"))
+        assertTrue(Water.habit(week(8, 9, 10, 11, 18, 19, 20), day, rome)!!.startsWith("Il pomeriggio"))
+        assertTrue(Water.habit(week(9, 13, 20, 21), day, rome)!!.contains("la sera"))
+        val dark = week(8, 10, 12, 14, 16, 18, 20, 21).copy(shades = (1L..3L).associate { day.minusDays(it) to Shade.GIALLA })
+        assertNotNull(Water.habit(dark.copy(drinks = dark.drinks.map { it.copy(ml = 300) }), day, rome)!!.takeIf { "colore" in it })
+    }
+
+    // ---- Fra telefono e orologio, e sul disco
+
+    @Test fun `la giornata arriva intera all'orologio e regge fino a domani`() {
+        val d = man.drink(at(9), 250, rome).trained(hard, 30)
+        val p = plan(d)
+        assertEquals(p, Wire.decodeWater(Wire.encode(p))); assertNull(Wire.decodeWater("boh".encodeToByteArray())); assertNull(Wire.decodeWater(Wire.encode(p.copy(glass = 0))))
+        assertTrue(p.goal(day) > p.goal(day.plusDays(1))); assertEquals(2000, p.goal(day.plusDays(1))); assertEquals(0, p.drunk(day.plusDays(1), rome))
+        val mine = Drink(at(11), 250)
+        assertEquals(500, p.plus(listOf(mine, mine, Drink(at(9), 250))).drunk(day, rome))
+        assertEquals(mine, Wire.decodeDrink(Wire.path(mine), Wire.encode(mine))); assertNull(Wire.decodeDrink("/fulcro/altro/1", Wire.encode(mine))); assertNull(Wire.decodeDrink(Wire.path(mine), "9999999".encodeToByteArray()))
+    }
+
+    @Test fun `segnare due volte la stessa bevuta non la raddoppia`() {
+        val d = man.drink(at(9), 250, rome).drink(at(9), 250, rome).drink(at(8), 150, rome)
+        assertEquals(listOf(150, 250), d.drinks.map { it.ml }); assertEquals(listOf(150), d.undrink(at(9)).drinks.map { it.ml })
+    }
+
+    @Test fun `i dati si salvano, si rileggono e i valori assurdi restano fuori`() {
+        val d = man.copy(hot = setOf(day), shades = mapOf(day to Shade.CHIARA), activities = listOf(Activity(1, 600_001, 12, "Corsa")), kilos = 71).drink(at(9), 250, rome)
+        assertEquals(d, AppData.fromJson(d.toJson()))
+        val odd = AppData.fromJson(d.copy(water = WaterSettings(kilos = 9, goal = 90_000, glass = 0, from = 5000), drinks = listOf(Drink(5, -3), Drink(at(9), 250), Drink(at(9), 250)), kilos = 900).toJson())
+        assertEquals(WaterSettings(), odd.water); assertEquals(1, odd.drinks.size); assertNull(odd.kilos)
+        assertEquals("i file di prima si aprono", AppData().water, AppData.fromJson("""{"version":2,"minutes":25,"history":[],"sessions":[]}""").water)
+        val reading = AppData.read(d.toJson().replace("\"CHIARA\"", "\"VIOLA\"")); assertEquals(1, reading.data.drinks.size); assertTrue(reading.lost > 0)
+    }
+
+    @Test fun `il riepilogo del lunedì racconta anche l'acqua`() {
+        val monday = LocalDate.of(2026, 12, 21)
+        val d = (1L..5L).fold(man.trained(soft, 20, at(18, 0, monday.minusDays(3)), date = monday.minusDays(3))) { e, i -> e.drink(at(10, 0, monday.minusDays(i)), if (i < 3) 2000 else 500) }
+        assertTrue(Reminders.message(d, monday, NudgeKind.RIEPILOGO)!!.text.contains("Acqua: obiettivo raggiunto 2 giorni su 5."))
+    }
+}

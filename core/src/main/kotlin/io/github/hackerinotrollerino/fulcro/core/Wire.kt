@@ -13,6 +13,12 @@ object Wire {
     const val CAPACITA_OROLOGIO = "fulcro_orologio"
     const val CAPACITA_TELEFONO = "fulcro_telefono"
     const val LINK = "fulcro://sessione"
+    /** Dal telefono: la giornata dell'acqua. Resta scritta finché non cambia, così arriva anche a un orologio che era spento. */
+    const val ACQUA = "/fulcro/acqua"
+    /** Dall'orologio: una bevuta, con l'ora in fondo al percorso. Il telefono la segna e la toglie. */
+    const val BEVUTO = "/fulcro/bevuto"
+    /** L'orologio la dichiara quando può avvisare da solo: allora il telefono tace. */
+    const val CAPACITA_ACQUA = "fulcro_acqua"
 
     private val RANGE = 25..260
     private val json = Json { ignoreUnknownKeys = true }
@@ -25,6 +31,17 @@ object Wire {
     fun decodeBeats(bytes: ByteArray): List<Pair<Int, Long>> = bytes.decodeToString().split(';').mapNotNull { one ->
         val (bpm, age) = one.split(',').takeIf { it.size == 2 } ?: return@mapNotNull null
         (bpm.toIntOrNull()?.takeIf { it in RANGE } ?: return@mapNotNull null) to (age.toLongOrNull()?.takeIf { it in 0..60_000 } ?: return@mapNotNull null)
+    }
+    fun encode(plan: WaterPlan): ByteArray = json.encodeToString(WaterPlan.serializer(), plan).encodeToByteArray()
+    fun decodeWater(bytes: ByteArray): WaterPlan? = runCatching { json.decodeFromString(WaterPlan.serializer(), bytes.decodeToString()) }.getOrNull()
+        // Con valori impossibili gli avvisi non avrebbero senso: meglio aspettare il prossimo messaggio.
+        ?.takeIf { it.glass > 0 && it.from in 0 until 24 * 60 && it.to in it.from + 1 until 24 * 60 }
+    /** Il percorso di una bevuta e il suo contrario. */
+    fun path(drink: Drink) = "$BEVUTO/${drink.at}"
+    fun encode(drink: Drink): ByteArray = drink.ml.toString().encodeToByteArray()
+    fun decodeDrink(path: String?, bytes: ByteArray?): Drink? {
+        val at = path?.takeIf { it.startsWith("$BEVUTO/") }?.substringAfterLast('/')?.toLongOrNull() ?: return null
+        return Drink(at, bytes?.decodeToString()?.toIntOrNull()?.takeIf { it in 1..3000 } ?: return null)
     }
     fun encode(command: Command): ByteArray = command.name.encodeToByteArray()
     fun decodeCommand(bytes: ByteArray): Command? = Command.entries.find { it.name == bytes.decodeToString() }
