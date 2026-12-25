@@ -81,9 +81,11 @@ data class SavedItem(val id: String, val block: Block, val sets: Int, val target
 data class SavedSession(
     val items: List<SavedItem>, val policy: Policy, val date: LocalDate, val startedAt: Long, val savedAt: Long, val away: Long,
     val state: SessionState, val records: List<SetRecord>, val trace: List<HeartSample>, val before: Int,
+    /** Le calorie contate dall'orologio fino a quel momento. */
+    val kcal: Int? = null,
 ) {
     /** La sessione chiusa così com'è, all'ora in cui è stata lasciata. */
-    fun closed() = record(date, startedAt, savedAt, away, state.holds, records, trace, complete = false)
+    fun closed() = record(date, startedAt, savedAt, away, state.holds, records, trace, complete = false).copy(kcal = kcal)
 
     fun toJson(): String = AppData.json.encodeToString(serializer(), this)
 

@@ -106,6 +106,10 @@ class WaterTest {
         assertEquals("sull'orologio vale subito, prima che lo sappia il telefono", day.atTime(10, 20), time(plan(man).seen(lazy, rome).next(at(10, 20), at(21, 0, day.minusDays(1)), 0, rome)))
         val fixed = man.copy(water = man.water.copy(from = 9 * 60))
         assertEquals("l'ora scelta a mano resta", 9 * 60 to 9 * 60, Water.from(fixed.copy(moves = mapOf(day to lazy)), day, rome) to plan(fixed).seen(lazy, rome).from)
+        assertEquals("domani si torna all'ora solita", day.plusDays(1).atTime(8, 0), time(plan(man.copy(moves = mapOf(day to lazy))).next(at(23), at(21), 0, rome)))
+        val tomorrow = Move(day.plusDays(1), at(6, 30, day.plusDays(1)), woke = at(6, 30, day.plusDays(1)))
+        val fresh = plan(man.copy(moves = mapOf(day to lazy)).drink(at(12), 2000, rome).trained(hard, 45)).seen(tomorrow, rome)
+        assertEquals("la mattina dopo l'orologio non aspetta il telefono", day.plusDays(1).atTime(6, 30) to 2000, time(fresh.next(at(6, 30, day.plusDays(1)), at(21), 0, rome)) to fresh.goal(day.plusDays(1)))
         assertEquals("quello di ieri non conta", plan(man), plan(man).seen(lazy.copy(date = day.minusDays(1)), rome))
     }
 
@@ -242,6 +246,7 @@ class WaterTest {
         assertEquals(WaterMoment.ULTIMO, moment(man.drink(at(8), 1500, rome), at(21, 30)))
         assertEquals("Un bicchiere d'acqua. Sei a 0,5 di 2 litri.", plan(man.drink(at(8), 500, rome)).call(at(11), rome).text)
         assertEquals("Obiettivo raggiunto", plan(man.drink(at(8), 1000, rome).drink(at(12), 1000, rome)).mood(at(15), rome))
+        assertEquals("Per oggi va bene così", plan(man.drink(at(8), 500, rome)).mood(at(22), rome)); assertEquals("Sei un po' indietro", plan(man.drink(at(8), 500, rome)).mood(at(18), rome))
         assertEquals("A buon ritmo: mancano 6 bicchieri", plan(man.drink(at(8), 500, rome)).mood(at(10), rome))
     }
 

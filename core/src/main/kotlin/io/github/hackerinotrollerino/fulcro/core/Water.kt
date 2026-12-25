@@ -158,7 +158,10 @@ object Water {
         (minutes.coerceAtMost(240) * (4 + (rpe - 9) * 1.3).coerceIn(4.0, 13.0) * (kilos ?: 70) / 70).roundToInt()
 
     /** L'ora a cui si comincia: quella scelta, altrimenti quando ti sei svegliato oggi, altrimenti quando ti svegli di solito. */
-    fun from(d: AppData, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Int = d.water.from ?: d.moves[today]?.woke?.let { minute(it, zone) }?.coerceIn(4 * 60, 13 * 60) ?: usual(d, today) { it.woke }?.coerceIn(WAKE) ?: (8 * 60)
+    fun from(d: AppData, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Int = d.water.from ?: d.moves[today]?.woke?.let { minute(it, zone) }?.coerceIn(4 * 60, 13 * 60) ?: dawn(d, today)
+
+    /** L'ora di inizio di un giorno qualunque. */
+    private fun dawn(d: AppData, today: LocalDate): Int = d.water.from ?: usual(d, today) { it.woke }?.coerceIn(WAKE) ?: (8 * 60)
 
     /** L'ora dell'ultimo bicchiere: due ore prima di dormire, così non ci si alza di notte. */
     fun to(d: AppData, today: LocalDate): Int =
@@ -177,7 +180,7 @@ object Water {
         val sweat = sweat(d, today, zone)
         val last = listOfNotNull(d.sessions.filter { it.date == today }.maxOfOrNull { it.endedAt }, d.moves[today]?.sweatAt).maxOrNull()
         return WaterPlan(d.water.on && !paused(d), today, goal(d, today).total, base(d), d.water.glass, from(d, today, zone), to(d, today), d.drinks.takeLastWhile { date(it.at, zone) >= today },
-            last, sweat.sumOf { it.ml }, d.symptoms.any { !it.symptom.serious && it.date >= today.minusDays(1) }, d.water.auto, d.water.from != null)
+            last, sweat.sumOf { it.ml }, d.symptoms.any { !it.symptom.serious && it.date >= today.minusDays(1) }, d.water.auto, d.water.from != null, dawn(d, today))
     }
 
     fun drunk(d: AppData, day: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Int = d.drinks.filter { date(it.at, zone) == day }.sumOf { it.ml }
@@ -251,7 +254,11 @@ data class WaterPlan(
     val sweatAt: Long? = null, val sweat: Int = 0, val unwell: Boolean = false, val auto: Boolean = false,
     /** L'ora di inizio l'ha scelta l'utente: il risveglio non la sposta. */
     val fixed: Boolean = false,
+    /** L'ora di inizio degli altri giorni: [from] è quella di [day], che segue il risveglio vero. */
+    val dawn: Int = from,
 ) {
+    private fun start(today: LocalDate, zone: ZoneId) = at(today, if (today == day) from else dawn, zone)
+
     fun goal(today: LocalDate) = if (today == day) goal else base
     fun drunk(today: LocalDate, zone: ZoneId = ZoneId.systemDefault()) = drinks.filter { Water.date(it.at, zone) == today }.sumOf { it.ml }
 
@@ -259,7 +266,10 @@ data class WaterPlan(
     fun plus(mine: List<Drink>): WaterPlan = if (mine.isEmpty()) this else copy(drinks = (drinks + mine).distinctBy { it.at }.sortedBy { it.at })
 
     /** Quello che ha visto l'orologio prima ancora di dirlo al telefono: il risveglio e la fine di un allenamento. */
-    fun seen(m: Move?, zone: ZoneId = ZoneId.systemDefault()): WaterPlan = if (m == null || m.date != day) this else copy(
+    fun seen(m: Move?, zone: ZoneId = ZoneId.systemDefault()): WaterPlan = if (m == null || m.date < day) this
+    // È già domani e il telefono non l'ha ancora detto.
+    else if (m.date > day) copy(day = m.date, goal = base, from = dawn, sweatAt = null, sweat = 0).seen(m, zone)
+    else copy(
         from = m.woke?.let { Water.minute(it, zone) }?.coerceIn(4 * 60, 13 * 60)?.takeIf { it < to - 60 && !fixed } ?: from,
         sweatAt = listOfNotNull(sweatAt, m.sweatAt).maxOrNull(), sweat = if ((m.sweatAt ?: 0) > (sweatAt ?: 0) + 10 * 60_000L) 0 else sweat)
 
@@ -278,7 +288,7 @@ data class WaterPlan(
     /** Quanto si dovrebbe aver bevuto a quest'ora, distribuendo l'obiettivo sulla giornata. */
     fun pace(now: Long, zone: ZoneId = ZoneId.systemDefault()): Int {
         val today = Water.date(now, zone)
-        val share = ((now - at(today, from, zone)).toDouble() / (at(today, to, zone) - at(today, from, zone))).coerceIn(0.0, 1.0)
+        val share = ((now - start(today, zone)).toDouble() / (at(today, to, zone) - start(today, zone))).coerceIn(0.0, 1.0)
         return if (share == 0.0) 0 else (glass + (goal(today) - glass).coerceAtLeast(0) * share).roundToInt()
     }
 
@@ -291,7 +301,7 @@ data class WaterPlan(
         val today = Water.date(now, zone)
         // Se il silenzio vale come un sì, i conti del prossimo avviso si fanno come se si fosse bevuto.
         val sure = if (auto && missed(now, ring, later, zone)) plus(listOf(Drink(ring, glass))) else this
-        return sure.today(now, today, ring, later, zone) ?: at(today.plusDays(1), from, zone)
+        return sure.today(now, today, ring, later, zone) ?: start(today.plusDays(1), zone)
     }
 
     /** Quando mettere la sveglia: al prossimo avviso, oppure prima se c'è da segnare una bevuta data per fatta ([silent]). */
@@ -306,7 +316,7 @@ data class WaterPlan(
     private fun today(now: Long, today: LocalDate, ring: Long, later: Long, zone: ZoneId): Long? {
         val left = goal(today) - drunk(today, zone)
         if (left <= 0) return null
-        val start = at(today, from, zone)
+        val start = start(today, zone)
         val end = at(today, to, zone)
         val last = last(today, zone)
         if (later > ring && last < ring && Water.date(later, zone) == today) return maxOf(later, now)
@@ -333,7 +343,7 @@ data class WaterPlan(
         val so = "Sei a ${Water.litres(drunk)} di ${Water.amount(goal)}."
         val moment = when {
             sweating(now, today, last(today, zone)) -> WaterMoment.ALLENAMENTO
-            drunk == 0 && now < at(today, from, zone) + 2 * HOUR -> WaterMoment.RISVEGLIO
+            drunk == 0 && now < start(today, zone) + 2 * HOUR -> WaterMoment.RISVEGLIO
             left in 1..glass -> WaterMoment.QUASI
             now > at(today, to, zone) - NEAR -> WaterMoment.ULTIMO
             pace(now, zone) - drunk > 2 * glass -> WaterMoment.INDIETRO
@@ -350,7 +360,7 @@ data class WaterPlan(
         return WaterCall(moment, title, if (unwell) "$text Se hai nausea, un sorso alla volta." else text, glass)
     }
 
-    /** Come sta andando, in una frase. */
+    /** Come sta andando, in poche parole: si legge anche al polso. */
     fun mood(now: Long, zone: ZoneId = ZoneId.systemDefault()): String {
         val today = Water.date(now, zone)
         val drunk = drunk(today, zone)
@@ -358,11 +368,13 @@ data class WaterPlan(
         val behind = pace(now, zone) - drunk
         val glasses = ceil(left.toDouble() / glass).toInt()
         return when {
-            tooFast(now) -> "Più di un litro in un'ora: fai una pausa"
+            tooFast(now) -> "Adesso fai una pausa"
             left <= 0 -> "Obiettivo raggiunto"
             sweating(now, today, last(today, zone)) -> "Hai appena sudato: bevi un bicchiere"
-            drunk == 0 -> if (behind > 2 * glass) "Ancora niente oggi: comincia con un bicchiere" else "Comincia con un bicchiere"
-            behind > glass -> "Un po' indietro: recupera con calma"
+            // Rincorrere l'obiettivo prima di dormire costa sonno.
+            now > at(today, to, zone) -> "Per oggi va bene così"
+            drunk == 0 -> "Comincia con un bicchiere"
+            behind > glass -> "Sei un po' indietro"
             else -> if (glasses == 1) "Ci sei quasi: manca un bicchiere" else "A buon ritmo: mancano $glasses bicchieri"
         }
     }
