@@ -47,8 +47,9 @@ object WaterNudges {
     private const val TAG = "Acqua"
 
     private fun prefs(context: Context) = context.getSharedPreferences("acqua", Context.MODE_PRIVATE)
-    private fun ring(context: Context) = prefs(context).getLong("avviso", 0)
-    private fun later(context: Context) = prefs(context).getLong("rimandato", 0)
+    /** Un'ora nel futuro vuol dire che l'orologio di sistema è tornato indietro: non deve far tacere tutto fino ad allora. */
+    private fun ring(context: Context) = prefs(context).getLong("avviso", 0).takeIf { it <= System.currentTimeMillis() } ?: 0
+    private fun later(context: Context) = prefs(context).getLong("rimandato", 0).takeIf { it <= System.currentTimeMillis() + WaterPlan.LATER } ?: 0
     /** Vero se l'ultimo avviso è comparso qui e non sull'orologio: solo allora il silenzio può valere come risposta. */
     private fun shown(context: Context) = prefs(context).getBoolean("mostrato", false)
 

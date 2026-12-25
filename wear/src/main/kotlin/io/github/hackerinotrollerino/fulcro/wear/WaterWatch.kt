@@ -15,6 +15,7 @@ import android.content.pm.PackageManager
 import android.os.BatteryManager
 import android.util.Log
 import android.widget.Toast
+import androidx.concurrent.futures.await
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -71,7 +72,11 @@ object WaterWatch {
     /** L'ultima giornata ricevuta, senza quello segnato qui. */
     private var received: WaterPlan? = null
     private var mine: List<Drink> = emptyList()
-    private var announced: Boolean? = null
+    /** Le capacità già dichiarate al telefono, vere o false. */
+    private val announced = mutableMapOf<String, Boolean>()
+    private val beside = MutableStateFlow<Boolean?>(null)
+    /** Vero se il riquadro è accanto al quadrante; null finché non si sa. Android non permette a un'app di aggiungerlo da sola: si può solo spiegare come si fa. */
+    val placed: StateFlow<Boolean?> = beside
     /** Quante giornate sono arrivate: una rilettura partita prima dell'ultima non deve rimettere quella vecchia. */
     private var arrivals = 0
     /** Prima di quest'ora non è il momento: si dorme, ci si allena o l'orologio è in carica. Una notizia nuova lo azzera. */
@@ -170,19 +175,20 @@ object WaterWatch {
             synchronized(this) { if (arrivals == before) found.forEach(::receive) }
         }.onFailure { Log.i(TAG, "Giornata non raggiungibile: ${it.message}") }
         mine.forEach { send(it) }
+        look()
         Body.register()
         moved()
     }
 
     /** Dice al telefono se può contare su questo polso: se sì, lui sta zitto. */
-    fun announce() {
-        val able = allowed() && current.value?.on == true && !docked
-        if (announced == able) return
-        announced = able
+    fun announce() = declare(Wire.CAPACITA_ACQUA, allowed() && current.value?.on == true && !docked)
+
+    @Synchronized private fun declare(what: String, able: Boolean) {
+        if (announced.put(what, able) == able) return
         scope.launch {
             // Dichiararla due volte dà errore: vuol dire che c'era già.
-            runCatching { Wearable.getCapabilityClient(app).run { if (able) addLocalCapability(Wire.CAPACITA_ACQUA) else removeLocalCapability(Wire.CAPACITA_ACQUA) }.await() }
-                .onFailure { Log.i(TAG, "Capacità invariata: ${it.message}") }
+            runCatching { Wearable.getCapabilityClient(app).run { if (able) addLocalCapability(what) else removeLocalCapability(what) }.await() }
+                .onFailure { Log.i(TAG, "$what invariata: ${it.message}") }
         }
     }
 
@@ -276,6 +282,14 @@ object WaterWatch {
         .setName("Quando bere").setDescription("Un tocco al polso quando è ora di bere").setVibrationEnabled(true).setVibrationPattern(longArrayOf(0, 160, 110, 160, 110, 260)).build())
 
     // ---- Riquadro
+
+    /** Guarda se il riquadro è stato aggiunto o tolto. */
+    internal suspend fun look() {
+        val found = runCatching { TileService.getActiveTilesAsync(app, app.mainExecutor).await().any { it.componentName.className == WaterTile::class.java.name } }
+            .onFailure { Log.i(TAG, "Riquadri non leggibili: ${it.message}") }.getOrNull() ?: return
+        beside.value = found
+        declare(Wire.CAPACITA_RIQUADRO, found)
+    }
 
     /** Il tasto del riquadro. Ogni disegno ha il suo nome: se Android rimanda due volte lo stesso tocco, si beve una volta sola. */
     @Synchronized internal fun tapped(id: String, ml: Int) {

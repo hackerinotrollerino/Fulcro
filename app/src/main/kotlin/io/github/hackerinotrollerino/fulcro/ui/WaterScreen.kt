@@ -115,6 +115,7 @@ fun WaterScreen(model: AppModel, padding: PaddingValues, onSettings: () -> Unit)
     val now = maxOf(rememberNow(), d.drinks.lastOrNull()?.at ?: 0)
     var other by remember { mutableStateOf(false) }
     var how by remember { mutableStateOf(false) }
+    var beside by remember { mutableStateOf(false) }
     Page("Acqua", padding) {
         item("oggi") {
             Panel {
@@ -161,6 +162,7 @@ fun WaterScreen(model: AppModel, padding: PaddingValues, onSettings: () -> Unit)
         }
         item("altro") {
             Group {
+                if (model.beside == false) row("Mettila accanto al quadrante", "Sull'orologio scorri verso sinistra, e l'acqua è lì.", Segni.Orologio, Tint.TWO, { beside = true })
                 row("Avvisi e quantità", "Orari, bicchiere, peso.", Segni.Campana, Tint.ONE, onSettings)
                 row("Come funziona", "Da dove vengono i numeri, e quando chiedere al medico.", Segni.Scudo, Tint.THREE, { how = true })
             }
@@ -168,6 +170,7 @@ fun WaterScreen(model: AppModel, padding: PaddingValues, onSettings: () -> Unit)
     }
     if (other) OtherAmount(d.water.glass, { other = false }) { ml, ago -> other = false; model.drink(ml, ago) }
     if (how) HowItWorks { how = false }
+    if (beside && model.beside == false) Beside { beside = false }
 }
 
 /** Il gesto di tutti i giorni: un tasto grande per il proprio bicchiere, due piccoli per le altre misure. */
@@ -263,6 +266,21 @@ private fun ColourCheck(chosen: Shade?, onPick: (Shade) -> Unit) = Group("Contro
             else -> chosen.advice
         })
     }
+}
+
+private const val PIXEL_WATCH = "com.google.android.apps.wear.companion"
+
+/** Il widget dell'orologio lo può aggiungere solo la persona: qui i due modi, e il più comodo si apre con un tasto. */
+@Composable
+private fun Beside(onDismiss: () -> Unit) = Sheet("Acqua accanto al quadrante", "Un widget con quanto hai bevuto e un tasto per segnare un bicchiere. Si aggiunge una volta sola.", onDismiss) {
+    val context = LocalContext.current
+    val companion = remember { context.packageManager.getLaunchIntentForPackage(PIXEL_WATCH) }
+    Group {
+        row("Dall'orologio", "Dal quadrante scorri verso sinistra e tieni premuto. Tocca + e scegli Acqua. Se il + non si vede, è in fondo.", Segni.Orologio, Tint.ONE)
+        row("Dal telefono", "Nell'app dell'orologio apri Widget o Schede, tocca Aggiungi e scegli Acqua.", Segni.Telefono, Tint.TWO)
+        row("Mettila per prima", "Trascinala in cima all'elenco: basterà una scorsa sola.", Segni.Goccia, Tint.THREE)
+    }
+    if (companion != null) BigButton("Apri Pixel Watch", Modifier.fillMaxWidth(), Segni.Orologio) { runCatching { context.startActivity(companion) }; onDismiss() }
 }
 
 @Composable

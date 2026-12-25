@@ -26,6 +26,8 @@
 
     <queries>
         <package android:name="com.google.android.apps.healthdata" />
+        <!-- L'app del Pixel Watch, da dove si sistemano i widget dell'orologio. -->
+        <package android:name="com.google.android.apps.wear.companion" />
         <intent>
             <action android:name="android.intent.action.DIAL" />
         </intent>

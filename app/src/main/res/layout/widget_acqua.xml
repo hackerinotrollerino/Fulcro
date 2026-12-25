@@ -1,13 +1,13 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@android:id/background" android:layout_width="match_parent" android:layout_height="match_parent"
     android:background="@drawable/widget_fondo" android:clipToOutline="true" android:gravity="center_vertical" android:orientation="horizontal" android:padding="12dp">
 
-    <ImageView android:id="@+id/livello" android:layout_width="48dp" android:layout_height="48dp" android:importantForAccessibility="no" />
+    <ImageView android:id="@+id/livello" android:layout_width="48dp" android:layout_height="48dp" android:importantForAccessibility="no" android:src="@drawable/ic_goccia_colore" />
 
     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginHorizontal="12dp" android:layout_weight="1" android:orientation="vertical">
 
-        <TextView android:id="@+id/bevuto" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1" android:textColor="@color/acqua_testo" android:textSize="20sp" android:textStyle="bold" />
+        <TextView android:id="@+id/bevuto" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1" android:text="@string/widget_nome" android:textColor="@color/acqua_testo" android:textSize="20sp" android:textStyle="bold" />
 
-        <TextView android:id="@+id/obiettivo" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1" android:textColor="@color/acqua_testo_tenue" android:textSize="13sp" />
+        <TextView android:id="@+id/obiettivo" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1" android:text="@string/widget_invito" android:textColor="@color/acqua_testo_tenue" android:textSize="13sp" />
     </LinearLayout>
 
     <ImageButton android:id="@+id/aggiungi" android:layout_width="56dp" android:layout_height="48dp" android:background="@drawable/widget_tasto" android:contentDescription="@string/widget_aggiungi" android:src="@drawable/ic_piu" />

@@ -12,7 +12,7 @@ App Android personale per allenarsi in casa, a corpo libero o con oggetti comuni
 - Andamenti: aree che hanno più bisogno, esercizi più faticosi, recupero del battito, dettaglio di ogni sessione
 - Salute da 0 a 100: sale ogni giorno in cui ti alleni, di più se la sessione è dura, scende poco alla volta quando salti, si ferma se non stai bene. Con traguardi e settimane di fila
 - Acqua: quanto bere ogni giorno in base a peso, sesso, allenamento, calorie bruciate, passi e caldo. Bicchieri distribuiti dal risveglio a due ore prima di dormire, con avviso al polso e tasto "Bevuto"
-- L'orologio avvisa da solo, anche lontano dal telefono: tace se dormi o è in carica, e si adatta a quando ti svegli davvero. Riquadro e dato per il quadrante, widget e scorciatoia sul telefono
+- L'orologio avvisa da solo, anche lontano dal telefono: tace se dormi o è in carica, e si adatta a quando ti svegli davvero. Sull'orologio un widget accanto al quadrante, con il tasto per segnare un bicchiere, e un dato per il quadrante; sul telefono widget e scorciatoia
 - Promemoria all'ora in cui ti alleni di solito, mai se la sessione è già fatta
 - Aggiornamenti automatici dalle release di questo repository
 

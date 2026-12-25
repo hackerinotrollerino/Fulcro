@@ -20,6 +20,7 @@ import androidx.wear.protolayout.modifiers.clickable
 import androidx.wear.protolayout.modifiers.contentDescription
 import androidx.wear.protolayout.modifiers.loadAction
 import androidx.wear.protolayout.types.layoutString
+import androidx.wear.tiles.EventBuilders
 import androidx.wear.tiles.Material3TileService
 import androidx.wear.tiles.RequestBuilders
 import androidx.wear.tiles.TileBuilders
@@ -37,6 +38,7 @@ import androidx.wear.watchface.complications.datasource.SuspendingComplicationDa
 import io.github.hackerinotrollerino.fulcro.core.Water
 import java.time.LocalDate
 import kotlin.time.Duration.Companion.hours
+import kotlinx.coroutines.launch
 
 private const val TOCCO = "bevuto-"
 
@@ -47,6 +49,10 @@ class WaterTile : Material3TileService() {
         // Ogni ora si ridisegna comunque: a mezzanotte la giornata riparte da zero.
         return tile(timeline(timelineEntry(layout())), 1.hours)
     }
+
+    override fun onTileAddEvent(requestParams: EventBuilders.TileAddEvent) { WaterWatch.scope.launch { WaterWatch.look() } }
+
+    override fun onTileRemoveEvent(requestParams: EventBuilders.TileRemoveEvent) { WaterWatch.scope.launch { WaterWatch.look() } }
 
     private fun MaterialScope.layout(): LayoutElement {
         val p = WaterWatch.plan.value

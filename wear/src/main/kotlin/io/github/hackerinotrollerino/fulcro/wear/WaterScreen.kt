@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -56,6 +57,7 @@ import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.ColorScheme
 import androidx.wear.compose.material3.CompactButton
+import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
@@ -146,6 +148,8 @@ fun WaterMore() {
         Button(request) { Text(if (!allowed) "Permetti avvisi" else "Conta i passi") }
     }
     val p = plan ?: return
+    val placed by WaterWatch.placed.collectAsStateWithLifecycle()
+    if (placed == false) Beside()
     val haptic = LocalHapticFeedback.current
     Text("Un'altra quantità, in ml", textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -157,6 +161,18 @@ fun WaterMore() {
         move?.takeIf { it.date == LocalDate.now() }?.let { m -> listOfNotNull(m.steps?.let { "${number(it)} passi" }, m.kcal?.let { "${number(it)} kcal" }).joinToString(", ").ifEmpty { null } },
     )
     if (quiet.isNotEmpty()) Text(quiet.joinToString("\n"), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** Come mettere il riquadro accanto al quadrante. Sparisce da sé appena c'è. */
+@Composable
+private fun Beside() {
+    val context = LocalContext.current
+    Text("Acqua accanto al quadrante", textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
+    Text("Dal quadrante scorri verso sinistra e tieni premuto. Tocca + e scegli Acqua. Se il + non si vede, è in fondo.", textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
+    FilledTonalButton({
+        context.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME))
+        Toast.makeText(context.applicationContext, "Scorri verso sinistra e tieni premuto", Toast.LENGTH_LONG).show()
+    }) { Text("Vai al quadrante") }
 }
 
 private fun number(n: Int) = "%,d".format(Locale.ITALIAN, n)

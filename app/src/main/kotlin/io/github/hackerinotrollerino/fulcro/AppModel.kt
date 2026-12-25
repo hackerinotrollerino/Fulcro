@@ -88,7 +88,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         fulcro.sendSessions()
         viewModelScope.launch { syncHealth() }
         viewModelScope.launch { fulcro.link.find() }
-        viewModelScope.launch { fulcro.water.collect(); fulcro.water.look() }
+        viewModelScope.launch { fulcro.water.collect(); fulcro.water.look(); fulcro.water.lookBeside() }
         // A mezzanotte la giornata cambia anche se non cambia nessun dato.
         WaterNudges.changed(getApplication(), data)
         viewModelScope.launch { copies = withContext(Dispatchers.IO) { copyState() } }
@@ -118,6 +118,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     // ---- Acqua
     /** Chi avvisa quando è ora di bere. */
     val guard get() = fulcro.water.guard
+    /** Falso se l'orologio c'è ma il widget dell'acqua non è ancora accanto al quadrante. */
+    val beside get() = fulcro.water.beside
     /** La scheda da aprire, chiesta da una notifica o dal widget. */
     var openWater by mutableStateOf(false)
     /** [hoursAgo]: per quello che ci si era dimenticati di segnare. */

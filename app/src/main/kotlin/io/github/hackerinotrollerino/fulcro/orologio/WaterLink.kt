@@ -42,6 +42,10 @@ class WaterLink(private val app: FulcroApp) {
     var guard by mutableStateOf(Guard.TELEFONO)
         private set
 
+    /** Vero se sull'orologio l'acqua è accanto al quadrante; null se non si sa. */
+    var beside by mutableStateOf<Boolean?>(null)
+        private set
+
     /** Manda all'orologio la giornata, se è cambiata. */
     @Synchronized fun publish(plan: WaterPlan) {
         if (plan == sent) return
@@ -66,6 +70,14 @@ class WaterLink(private val app: FulcroApp) {
         }.onFailure { Log.i(TAG, "Orologio non raggiungibile: ${it.message}") }.getOrNull() ?: Guard.TELEFONO
         withContext(Dispatchers.Main.immediate) { guard = found }
         return found
+    }
+
+    /** Guarda se il widget è al suo posto. Ha senso solo se l'orologio conosce già l'acqua. */
+    suspend fun lookBeside() {
+        val found = if (guard == Guard.TELEFONO) null else runCatching {
+            withTimeoutOrNull(4_000) { Wearable.getCapabilityClient(app).getCapability(Wire.CAPACITA_RIQUADRO, CapabilityClient.FILTER_ALL).await().nodes.isNotEmpty() }
+        }.getOrNull()
+        withContext(Dispatchers.Main.immediate) { beside = found }
     }
 
     /** Quello che l'orologio ha scritto mentre l'app non c'era. */

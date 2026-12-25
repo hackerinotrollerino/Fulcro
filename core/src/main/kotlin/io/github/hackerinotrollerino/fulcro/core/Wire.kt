@@ -23,6 +23,8 @@ object Wire {
     const val CALORIE = "/fulcro/calorie"
     /** L'orologio la dichiara quando può avvisare da solo: allora il telefono tace. */
     const val CAPACITA_ACQUA = "fulcro_acqua"
+    /** L'orologio la dichiara quando il widget dell'acqua è accanto al quadrante: finché manca, il telefono spiega come metterlo. */
+    const val CAPACITA_RIQUADRO = "fulcro_riquadro"
 
     private val RANGE = 25..260
     private val json = Json { ignoreUnknownKeys = true }
