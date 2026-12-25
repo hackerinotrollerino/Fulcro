@@ -39,7 +39,9 @@ import io.github.hackerinotrollerino.fulcro.avvisi.Nudges
 import io.github.hackerinotrollerino.fulcro.core.Catalog
 import io.github.hackerinotrollerino.fulcro.core.Exercise
 import io.github.hackerinotrollerino.fulcro.core.SavedSession
+import io.github.hackerinotrollerino.fulcro.core.Skin
 import io.github.hackerinotrollerino.fulcro.scena.Stage
+import io.github.hackerinotrollerino.fulcro.ui.Choice
 import io.github.hackerinotrollerino.fulcro.ui.ExerciseDetail
 import io.github.hackerinotrollerino.fulcro.ui.ExerciseList
 import io.github.hackerinotrollerino.fulcro.ui.FulcroTheme
@@ -49,6 +51,8 @@ import io.github.hackerinotrollerino.fulcro.ui.ProfileScreen
 import io.github.hackerinotrollerino.fulcro.ui.Segni
 import io.github.hackerinotrollerino.fulcro.ui.SelfTestScreen
 import io.github.hackerinotrollerino.fulcro.ui.SessionScreen
+import io.github.hackerinotrollerino.fulcro.ui.SkinScreen
+import io.github.hackerinotrollerino.fulcro.ui.SkinSetupScreen
 import io.github.hackerinotrollerino.fulcro.ui.TodayScreen
 import io.github.hackerinotrollerino.fulcro.ui.TrendsScreen
 import io.github.hackerinotrollerino.fulcro.ui.UprightOnly
@@ -58,19 +62,24 @@ import io.github.hackerinotrollerino.fulcro.ui.arrive
 import io.github.hackerinotrollerino.fulcro.ui.n
 import io.github.hackerinotrollerino.fulcro.updates.Updater
 import java.time.Instant
+import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 private enum class Tab(val label: String, val icon: ImageVector, val full: ImageVector) {
-    OGGI("Oggi", Segni.Oggi, Segni.OggiPieno), ACQUA("Acqua", Segni.Goccia, Segni.GocciaPiena), ESERCIZI("Esercizi", Segni.Manubrio, Segni.ManubrioPieno),
+    OGGI("Oggi", Segni.Oggi, Segni.OggiPieno), CURA("Cura", Segni.Cura, Segni.CuraPiena), ESERCIZI("Esercizi", Segni.Manubrio, Segni.ManubrioPieno),
     ANDAMENTI("Andamenti", Segni.Andamenti, Segni.AndamentiPieno), PROFILO("Profilo", Segni.Persona, Segni.PersonaPiena),
 }
 
 /** La pagina della salute, aperta come una scheda. */
 private const val SALUTE = "salute"
 private const val AVVISI_ACQUA = "avvisi-acqua"
+private const val PROFILO_PELLE = "profilo-pelle"
+
+/** Le parti della scheda Cura. */
+private enum class Care(val label: String) { PELLE("Pelle"), ACQUA("Acqua") }
 
 class MainActivity : ComponentActivity() {
     private val stage = lazy(LazyThreadSafetyMode.NONE) { Stage(this) }
@@ -95,6 +104,7 @@ class MainActivity : ComponentActivity() {
         // Riaprendo l'app dalle recenti torna lo stesso intento: la sessione non deve ripartire.
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         if (intent.getBooleanExtra(ACQUA, false)) model.openWater = true
+        if (intent.getBooleanExtra(PELLE, false)) model.openSkin = true
         if (intent.component?.className != Nudges.ENTRANCE) return
         if (intent.getBooleanExtra(BEVUTO, false)) { model.drink(model.data.water.glass); model.openWater = true }
         intent.getIntExtra(Nudges.MINUTES, 0).takeIf { it in 5..90 }?.let(model.workout::start)
@@ -121,6 +131,8 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** Apre la scheda dell'acqua. */
         const val ACQUA = "acqua"
+        /** Apre la cura della pelle. */
+        const val PELLE = "pelle"
         /** Dalla scorciatoia sull'icona: segna un bicchiere. */
         private const val BEVUTO = "bevuto"
     }
@@ -131,6 +143,8 @@ private fun Root(model: AppModel) {
     if (model.runner != null) return SessionScreen(model)
     model.pending?.let { Unfinished(it, model.workout::resume, model.workout::closePending) }
     var tab by rememberSaveable { mutableStateOf(Tab.OGGI) }
+    var care by rememberSaveable { mutableStateOf(Care.PELLE) }
+    val show = { part: Care -> care = part; tab = Tab.CURA }
     /** Schede aperte una dall'altra: indietro torna alla precedente. */
     var open by rememberSaveable { mutableStateOf(listOf<String>()) }
     var testing by rememberSaveable { mutableStateOf(false) }
@@ -143,7 +157,9 @@ private fun Root(model: AppModel) {
         // Rifacendolo, una prova saltata tiene il risultato di prima.
         if (result.isNotEmpty()) model.update { it.copy(test = it.test + result, testDate = model.today) }
     }
-    LaunchedEffect(model.openWater) { if (model.openWater) { open = emptyList(); tab = Tab.ACQUA; model.openWater = false } }
+    LaunchedEffect(model.openWater) { if (model.openWater) { open = emptyList(); show(Care.ACQUA); model.openWater = false } }
+    LaunchedEffect(model.openSkin) { if (model.openSkin) { open = emptyList(); show(Care.PELLE); model.openSkin = false } }
+    if (open.lastOrNull() == PROFILO_PELLE) { BackHandler { open = open.dropLast(1) }; return SkinSetupScreen(model, Skin.day(LocalDateTime.now()), { open = emptyList(); show(Care.PELLE) }) { open = open.dropLast(1) } }
     if (open.lastOrNull() == AVVISI_ACQUA) { BackHandler { open = open.dropLast(1) }; return WaterSettingsScreen(model) { open = open.dropLast(1) } }
     if (open.lastOrNull() == SALUTE) { BackHandler { open = open.dropLast(1) }; return HealthScreen(model.data, model.today) { open = open.dropLast(1) } }
     BackHandler(open.isNotEmpty() || tab != Tab.OGGI) { if (open.isNotEmpty()) open = open.dropLast(1) else tab = Tab.OGGI }
@@ -161,8 +177,14 @@ private fun Root(model: AppModel) {
             places.SaveableStateProvider(tab) {
                 Box(Modifier.arrive(tab)) {
                     when (tab) {
-                        Tab.OGGI -> TodayScreen(model, padding, start, { open = listOf(SALUTE) }, { tab = Tab.ACQUA }) { testing = true }
-                        Tab.ACQUA -> WaterScreen(model, padding) { open = listOf(AVVISI_ACQUA) }
+                        Tab.OGGI -> TodayScreen(model, padding, start, { open = listOf(SALUTE) }, { show(Care.ACQUA) }, { if (Skin.ready(model.data)) show(Care.PELLE) else open = listOf(PROFILO_PELLE) }) { testing = true }
+                        Tab.CURA -> places.SaveableStateProvider(care) {
+                            val areas = @Composable { Choice(Care.entries, care, { it.label }, { care = it }) }
+                            when (care) {
+                                Care.PELLE -> SkinScreen(model, padding, areas) { open = listOf(PROFILO_PELLE) }
+                                Care.ACQUA -> WaterScreen(model, padding, areas) { open = listOf(AVVISI_ACQUA) }
+                            }
+                        }
                         Tab.ESERCIZI -> ExerciseList(padding, start)
                         Tab.ANDAMENTI -> TrendsScreen(model, padding, start)
                         Tab.PROFILO -> ProfileScreen(model, padding) { testing = true }

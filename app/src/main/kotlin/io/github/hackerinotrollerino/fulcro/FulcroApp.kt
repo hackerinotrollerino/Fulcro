@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.util.Log
 import io.github.hackerinotrollerino.fulcro.avvisi.Nudges
+import io.github.hackerinotrollerino.fulcro.avvisi.SkinNudges
 import io.github.hackerinotrollerino.fulcro.avvisi.WaterNudges
 import io.github.hackerinotrollerino.fulcro.core.Vitality
 import io.github.hackerinotrollerino.fulcro.dati.Diary
@@ -31,6 +32,8 @@ class FulcroApp : Application() {
         Diary(Store(filesDir)) { old, new ->
             if (new.reminders != old.reminders || new.sessions !== old.sessions) Nudges.schedule(this, new)
             WaterNudges.changed(this, new)
+            // Risveglio e sonno spostano l'ora della routine.
+            if (new.skin !== old.skin || new.skinDone !== old.skinDone || new.health !== old.health || new.moves !== old.moves) SkinNudges.changed(this, new)
         }
     }
     val health by lazy { Health(this) }
@@ -46,6 +49,7 @@ class FulcroApp : Application() {
             runCatching { Vitality.of(diary.data, LocalDate.now()).gain }.onFailure { Log.e("Fulcro", "Lettura dei dati non riuscita", it) }
             // Dopo un aggiornamento o un riavvio l'orologio aspetta la giornata di oggi.
             runCatching { WaterNudges.changed(this, diary.data) }.onFailure { Log.e("Fulcro", "Acqua non aggiornata", it) }
+            runCatching { SkinNudges.changed(this, diary.data) }.onFailure { Log.e("Fulcro", "Avvisi della pelle non aggiornati", it) }
         }
     }
 

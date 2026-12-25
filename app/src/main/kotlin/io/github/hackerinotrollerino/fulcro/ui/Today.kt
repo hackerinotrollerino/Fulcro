@@ -54,6 +54,7 @@ import io.github.hackerinotrollerino.fulcro.core.Exercise
 import io.github.hackerinotrollerino.fulcro.core.Load
 import io.github.hackerinotrollerino.fulcro.core.Plan
 import io.github.hackerinotrollerino.fulcro.core.PlannedExercise
+import io.github.hackerinotrollerino.fulcro.core.Skin
 import io.github.hackerinotrollerino.fulcro.core.Vitality
 import io.github.hackerinotrollerino.fulcro.core.Work
 import io.github.hackerinotrollerino.fulcro.core.work
@@ -68,10 +69,11 @@ private val feelings = listOf("Molto stanco", "Stanco", "Normale", "Bene", "Otti
 private val durations = listOf(10, 15, 25, 35, 45)
 private const val SALUTE = "salute"
 private const val COPERTINA = "copertina"
+private const val PELLE = "pelle"
 private const val AVVISI = "avvisi"
 
 @Composable
-fun TodayScreen(model: AppModel, padding: PaddingValues, onOpen: (Exercise) -> Unit, onHealth: () -> Unit, onWater: () -> Unit, onTest: () -> Unit) {
+fun TodayScreen(model: AppModel, padding: PaddingValues, onOpen: (Exercise) -> Unit, onHealth: () -> Unit, onWater: () -> Unit, onSkin: () -> Unit, onTest: () -> Unit) {
     val d = model.data
     val today = model.today
     val plan = remember(d, today) { d.plan(today) }
@@ -84,6 +86,8 @@ fun TodayScreen(model: AppModel, padding: PaddingValues, onOpen: (Exercise) -> U
         Page("Oggi", padding, today.format(dayFormat).replaceFirstChar(Char::uppercase), list, bottom = 112.dp) {
             item("settimana") { HealthCard(d, today, onHealth) }
             item("acqua") { WaterCard(model, onWater) }
+            if (Skin.ready(d)) item(PELLE) { SkinCard(model, onSkin) }
+            else if (PELLE !in d.hidden) item(PELLE) { Invite("Aggiungi la cura della pelle", "Poche domande e hai la tua routine: due o tre minuti, mattina e sera.", "Comincia", onSkin) { model.hide(PELLE) } }
             if (model.saveFailed) item("salvataggio") { Trouble("Non riesco a salvare", "Forse lo spazio sul telefono è finito. Finché non riesce, chiudendo l'app perdi le ultime modifiche.", "Riprova", model::retrySave) }
             model.broken.lastOrNull()?.takeIf { it.name !in d.hidden }?.let { file ->
                 item("illeggibile") { Trouble("Alcuni dati non si leggevano", "Quello che si leggeva è al suo posto. Il file di prima è da parte: lo trovi nel Profilo, in \"I tuoi dati\".", "Ho capito") { model.hide(file.name) } }
