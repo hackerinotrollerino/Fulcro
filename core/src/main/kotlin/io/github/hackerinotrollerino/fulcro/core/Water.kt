@@ -106,12 +106,12 @@ object Water {
         return round(ml * (kilos(d) ?: reference).toDouble() / reference).coerceIn(BASE)
     }
 
-    fun goal(d: AppData, day: LocalDate, today: LocalDate = day): WaterGoal {
+    fun goal(d: AppData, day: LocalDate, today: LocalDate = day, zone: ZoneId = ZoneId.systemDefault()): WaterGoal {
         // Cambiare peso o obiettivo non riscrive i giorni passati.
         val base = d.bases[day]?.takeIf { day < today } ?: base(d)
         val hot = day in d.hot
         val back = REFUND * if (hot) WARM else 1.0
-        return WaterGoal(base, round(sweat(d, day).sumOf { it.ml } * back).coerceAtMost(2000), round(move(d, day) * back), if (hot) HEAT else 0, d.shades[day]?.extra ?: 0)
+        return WaterGoal(base, round(sweat(d, day, zone).sumOf { it.ml } * back).coerceAtMost(2000), round(move(d, day, zone) * back), if (hot) HEAT else 0, d.shades[day]?.extra ?: 0)
     }
 
     /** Quello che si è perso sudando, allenamento per allenamento. */

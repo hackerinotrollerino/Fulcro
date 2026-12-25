@@ -80,13 +80,13 @@ class WaterTest {
     }
 
     @Test fun `una giornata movimentata alza l'obiettivo, una normale no`() {
-        fun goal(steps: Int?, kcal: Int?, d: AppData = man) = Water.goal(d.copy(moves = mapOf(day to Move(day, at(23, 59), steps, kcal))), day).total
+        fun goal(steps: Int?, kcal: Int?, d: AppData = man) = Water.goal(d.copy(moves = mapOf(day to Move(day, at(23, 59), steps, kcal))), day, zone = rome).total
         assertEquals(listOf(2000, 2000), listOf(goal(6000, null), goal(null, 2100)))
         assertTrue("${goal(20_000, null)}", goal(20_000, null) in 2550..2750); assertTrue("${goal(null, 2850)}", goal(null, 2850) in 2550..2750)
         val d = man.trained(hard, 45)
-        assertEquals("l'allenamento non si conta due volte", Water.goal(d, day).total, goal(null, 2250 + Water.sweat(d, day).single().ml, d))
+        assertEquals("l'allenamento non si conta due volte", Water.goal(d, day, zone = rome).total, goal(null, 2250 + Water.sweat(d, day, rome).single().ml, d))
         val noon = man.copy(moves = mapOf(day to Move(day, at(12), 5000, 1100)))
-        assertEquals("a mezzogiorno si toglie mezza giornata a riposo", 2000, Water.goal(noon, day).total)
+        assertEquals("a mezzogiorno si toglie mezza giornata a riposo", 2000, Water.goal(noon, day, zone = rome).total)
         assertTrue(goal(90_000, null) <= 2000 + 1500)
     }
 
