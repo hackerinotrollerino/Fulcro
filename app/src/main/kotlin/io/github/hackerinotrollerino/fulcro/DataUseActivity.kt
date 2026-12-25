@@ -25,12 +25,13 @@ class DataUseActivity : ComponentActivity() {
                         Group("Da Connessione Salute") {
                             row("Sonno", "Se hai dormito poco la sessione si alleggerisce.", Segni.Sonno, Tint.THREE)
                             row("Battito a riposo e variabilità", "Confrontati con i tuoi valori delle ultime settimane, dicono quanto hai recuperato.", Segni.Battito, Tint.THREE)
-                            row("Allenamenti e battito", "Fulcro scrive le sessioni che fai, così le vedono anche le altre app che autorizzi.", Segni.Manubrio, Tint.ONE)
+                            row("Peso, passi, calorie e allenamenti", "Servono a calcolare quanto devi bere: chi si muove di più suda di più.", Segni.Goccia, Tint.TWO)
+                            row("Allenamenti, battito e acqua", "Fulcro scrive le sessioni che fai e quello che bevi, così le vedono anche le altre app che autorizzi.", Segni.Manubrio, Tint.ONE)
                         }
                     }
                     item {
                         Group("Dove stanno") {
-                            row("Solo sui tuoi dispositivi", "Allenamenti, sintomi e battito restano su telefono e orologio. Fulcro non ha un server e non ha pubblicità.", Segni.Scudo, Tint.ONE)
+                            row("Solo sui tuoi dispositivi", "Allenamenti, sintomi, battito e acqua restano su telefono e orologio. Fulcro non ha un server e non ha pubblicità.", Segni.Scudo, Tint.ONE)
                             row("Le copie le decidi tu", "Una copia esce dal telefono solo se la salvi, o se scegli una cartella per quelle automatiche.", Segni.Cartella, Tint.TWO)
                             row("In rete solo per aggiornarsi", "Fulcro si collega a GitHub per cercare e scaricare le versioni nuove. Non manda niente di tuo.", Segni.Aggiorna, Tint.TWO)
                         }

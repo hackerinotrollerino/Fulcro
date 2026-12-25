@@ -110,6 +110,8 @@ class WaterTest {
         val tomorrow = Move(day.plusDays(1), at(6, 30, day.plusDays(1)), woke = at(6, 30, day.plusDays(1)))
         val fresh = plan(man.copy(moves = mapOf(day to lazy)).drink(at(12), 2000, rome).trained(hard, 45)).seen(tomorrow, rome)
         assertEquals("la mattina dopo l'orologio non aspetta il telefono", day.plusDays(1).atTime(6, 30) to 2000, time(fresh.next(at(6, 30, day.plusDays(1)), at(21), 0, rome)) to fresh.goal(day.plusDays(1)))
+        val stale = plan(man.copy(moves = mapOf(day to lazy)).trained(hard, 45))
+        assertEquals("senza notizie dal telefono si riparte da capo", Triple(8 * 60, 2000, null), stale.rolled(day.plusDays(1)).let { Triple(it.from, it.goal, it.sweatAt) }); assertEquals(stale, stale.rolled(day))
         assertEquals("quello di ieri non conta", plan(man), plan(man).seen(lazy.copy(date = day.minusDays(1)), rome))
     }
 

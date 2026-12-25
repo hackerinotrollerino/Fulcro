@@ -1,0 +1,6 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/acqua_vuoto" />
+    <foreground>
+        <inset android:drawable="@drawable/ic_goccia_colore" android:inset="32%" />
+    </foreground>
+</adaptive-icon>

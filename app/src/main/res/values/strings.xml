@@ -1,3 +1,8 @@
 <resources>
     <string name="app_name">Fulcro</string>
+    <string name="widget_nome">Acqua</string>
+    <string name="widget_acqua">Quanto hai bevuto oggi, e un tasto per segnare un bicchiere.</string>
+    <string name="widget_aggiungi">Segna un bicchiere</string>
+    <string name="scorciatoia_bevuto">Ho bevuto</string>
+    <string name="scorciatoia_bevuto_lunga">Ho bevuto un bicchiere</string>
 </resources>

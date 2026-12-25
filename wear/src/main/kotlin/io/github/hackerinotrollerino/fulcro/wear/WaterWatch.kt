@@ -102,10 +102,7 @@ object WaterWatch {
         merge()
     }
 
-    private fun merge() { current.value = received?.let(::today)?.plus(mine)?.seen(Body.move.value) }
-
-    /** Al mattino, finché il telefono non si fa vivo, la giornata di ieri diventa quella di oggi: obiettivo normale e allenamenti azzerati. */
-    private fun today(p: WaterPlan): WaterPlan = LocalDate.now().let { if (p.day < it) p.copy(day = it, goal = p.base, sweatAt = null, sweat = 0) else p }
+    private fun merge() { current.value = received?.rolled(LocalDate.now())?.plus(mine)?.seen(Body.move.value) }
 
     /** Una giornata nuova dal telefono. Quello che ha già dentro smette di essere solo nostro: se di là si toglie, sparisce anche qui. */
     @Synchronized fun receive(bytes: ByteArray) {
@@ -269,7 +266,7 @@ object WaterWatch {
             .addAction(R.drawable.ic_acqua, "Bevuto, ${Water.amount(call.ml)}", sip(1, 0))
             // Quando arriva il prossimo, questo non deve essere ancora lì.
             .setTimeoutAfter(((next ?: (now() + 180 * MINUTE)) - now()).coerceAtLeast(MINUTE))
-        if (missed != null) b.addAction(R.drawable.ic_acqua, "Anche prima", sip(5, missed))
+        if (missed != null) b.addAction(R.drawable.ic_acqua, "Bevuti 2", sip(5, missed))
         NotificationManagerCompat.from(app).notify(ID, b.addAction(R.drawable.ic_dopo, "Più tardi", dopo).build())
         Log.i(TAG, "Avviso ${call.moment}")
     }

@@ -7,22 +7,32 @@ import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.HeartRateVariabilityRmssdRecord
+import androidx.health.connect.client.records.HydrationRecord
 import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.RestingHeartRateRecord
 import androidx.health.connect.client.records.SleepSessionRecord
+import androidx.health.connect.client.records.StepsRecord
+import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
+import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.records.metadata.Device
 import androidx.health.connect.client.records.metadata.Metadata
+import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
+import androidx.health.connect.client.units.Volume
+import io.github.hackerinotrollerino.fulcro.core.Activity
 import io.github.hackerinotrollerino.fulcro.core.DayHealth
+import io.github.hackerinotrollerino.fulcro.core.Drink
+import io.github.hackerinotrollerino.fulcro.core.Move
 import io.github.hackerinotrollerino.fulcro.core.SessionRecord
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.math.roundToInt
 import kotlin.reflect.KClass
 
-/** Connessione Salute: legge sonno, battito a riposo e variabilità, scrive le sessioni fatte. */
+/** Connessione Salute: legge sonno, battito a riposo, variabilità, peso e movimento; scrive le sessioni fatte e quello che bevi. */
 class Health(private val context: Context) {
     val available get() = HealthConnectClient.getSdkStatus(context) == HealthConnectClient.SDK_AVAILABLE
     private val client by lazy { HealthConnectClient.getOrCreate(context) }
@@ -34,16 +44,85 @@ class Health(private val context: Context) {
         val granted = granted()
         val zone = ZoneId.systemDefault()
         val range = TimeRangeFilter.between(today.minusDays(29).atStartOfDay(zone).toInstant(), Instant.now())
-        val sleep = all(SleepSessionRecord::class, READ_SLEEP in granted, range)
-            .groupBy { it.endTime.atZone(zone).toLocalDate() }
-            // App diverse possono scrivere la stessa notte: vale la fonte che ne ha registrata di più.
-            .mapValues { (_, l) -> l.groupBy { it.metadata.dataOrigin }.values.maxOf { s -> s.sumOf(::asleep) }.toInt() }
+        val nights = all(SleepSessionRecord::class, READ_SLEEP in granted, range).groupBy { it.endTime.atZone(zone).toLocalDate() }
+        // App diverse possono scrivere la stessa notte: vale la fonte che ne ha registrata di più.
+        val sleep = nights.mapValues { (_, l) -> l.groupBy { it.metadata.dataOrigin }.values.maxOf { s -> s.sumOf(::asleep) }.toInt() }
+        // Gli orari sono quelli del sonno più lungo: un pisolino non sposta la giornata.
+        val main = nights.mapValues { (_, l) -> l.maxBy(::asleep) }
         val rest = all(RestingHeartRateRecord::class, READ_REST in granted, range)
             .groupBy { it.time.atZone(zone).toLocalDate() }.mapValues { (_, l) -> l.maxBy { it.time }.beatsPerMinute.toInt() }
         val hrv = all(HeartRateVariabilityRmssdRecord::class, READ_HRV in granted, range)
             .groupBy { it.time.atZone(zone).toLocalDate() }.mapValues { (_, l) -> l.map { it.heartRateVariabilityMillis }.average() }
-        return (sleep.keys + rest.keys + hrv.keys).sorted().map { DayHealth(it, sleep[it], rest[it], hrv[it]) }
+        return (sleep.keys + rest.keys + hrv.keys).sorted().map { day ->
+            fun minute(at: Instant?) = at?.let { Duration.between(day.atStartOfDay(zone), it.atZone(zone)).toMinutes().toInt() }
+            DayHealth(day, sleep[day], rest[day], hrv[day], minute(main[day]?.endTime), minute(main[day]?.startTime))
+        }
     }
+
+    /** L'ultimo peso registrato, in chili. */
+    suspend fun weight(): Int? {
+        if (READ_WEIGHT !in granted()) return null
+        val range = TimeRangeFilter.after(Instant.now().minus(Duration.ofDays(400)))
+        return client.readRecords(ReadRecordsRequest(WeightRecord::class, range, ascendingOrder = false, pageSize = 1)).records.firstOrNull()?.weight?.inKilograms?.roundToInt()
+    }
+
+    /** Gli allenamenti dell'ultima settimana fatti con altre app. */
+    suspend fun activities(today: LocalDate): List<Activity> {
+        val granted = granted()
+        val range = TimeRangeFilter.between(today.minusDays(6).atStartOfDay(ZoneId.systemDefault()).toInstant(), Instant.now())
+        return all(ExerciseSessionRecord::class, READ_EXERCISE in granted, range).filter { it.metadata.dataOrigin.packageName != context.packageName }.map { e ->
+            val (rpe, name) = kind(e.exerciseType)
+            val kcal = if (READ_CALORIES in granted) client.aggregate(AggregateRequest(setOf(TotalCaloriesBurnedRecord.ENERGY_TOTAL), TimeRangeFilter.between(e.startTime, e.endTime)))[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories?.roundToInt() else null
+            Activity(e.startTime.toEpochMilli(), e.endTime.toEpochMilli(), rpe, e.title?.takeIf { it.isNotBlank() } ?: name, kcal)
+        }
+    }
+
+    /** Quanto fa sudare, a grandi linee, e come si chiama. */
+    private fun kind(type: Int): Pair<Int, String> = when (type) {
+        ExerciseSessionRecord.EXERCISE_TYPE_WALKING -> 9 to "Camminata"
+        ExerciseSessionRecord.EXERCISE_TYPE_YOGA -> 9 to "Yoga"
+        ExerciseSessionRecord.EXERCISE_TYPE_PILATES -> 10 to "Pilates"
+        ExerciseSessionRecord.EXERCISE_TYPE_STRETCHING -> 9 to "Stretching"
+        ExerciseSessionRecord.EXERCISE_TYPE_HIKING -> 12 to "Escursione"
+        ExerciseSessionRecord.EXERCISE_TYPE_BIKING, ExerciseSessionRecord.EXERCISE_TYPE_BIKING_STATIONARY -> 13 to "Bicicletta"
+        ExerciseSessionRecord.EXERCISE_TYPE_RUNNING, ExerciseSessionRecord.EXERCISE_TYPE_RUNNING_TREADMILL -> 15 to "Corsa"
+        ExerciseSessionRecord.EXERCISE_TYPE_HIGH_INTENSITY_INTERVAL_TRAINING -> 16 to "Allenamento a intervalli"
+        ExerciseSessionRecord.EXERCISE_TYPE_SWIMMING_POOL, ExerciseSessionRecord.EXERCISE_TYPE_SWIMMING_OPEN_WATER -> 12 to "Nuoto"
+        ExerciseSessionRecord.EXERCISE_TYPE_SOCCER -> 15 to "Calcio"
+        ExerciseSessionRecord.EXERCISE_TYPE_BASKETBALL -> 15 to "Basket"
+        ExerciseSessionRecord.EXERCISE_TYPE_TENNIS -> 14 to "Tennis"
+        ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING, ExerciseSessionRecord.EXERCISE_TYPE_WEIGHTLIFTING -> 12 to "Pesi"
+        else -> 12 to "Allenamento"
+    }
+
+    /** Passi e calorie di oggi: servono a chi non ha l'orologio, o mentre è scarico. */
+    suspend fun move(today: LocalDate): Move? {
+        val granted = granted()
+        val wanted = setOfNotNull(StepsRecord.COUNT_TOTAL.takeIf { READ_STEPS in granted }, TotalCaloriesBurnedRecord.ENERGY_TOTAL.takeIf { READ_CALORIES in granted })
+        if (wanted.isEmpty()) return null
+        val now = Instant.now()
+        val r = client.aggregate(AggregateRequest(wanted, TimeRangeFilter.between(today.atStartOfDay(ZoneId.systemDefault()).toInstant(), now)))
+        val steps = r[StepsRecord.COUNT_TOTAL]?.toInt()
+        // Senza passi le calorie sono solo quelle a riposo, stimate da Android: non dicono niente.
+        val kcal = r[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories?.roundToInt()?.takeIf { (steps ?: 0) > 0 }
+        return if (steps == null && kcal == null) null else Move(today, now.toEpochMilli(), steps, kcal)
+    }
+
+    suspend fun writeWater(drinks: List<Drink>) {
+        if (drinks.isEmpty() || WRITE_WATER !in granted()) return
+        client.insertRecords(drinks.map { d ->
+            // Una bevuta è un istante, ma qui serve un intervallo: dura il minimo.
+            val at = Instant.ofEpochMilli(d.at)
+            val offset = ZoneId.systemDefault().rules.getOffset(at)
+            HydrationRecord(at, offset, at.plusSeconds(1), offset, Volume.milliliters(d.ml.toDouble()), Metadata.manualEntry(clientRecordId = water(d.at)))
+        })
+    }
+
+    suspend fun eraseWater(at: Long) {
+        if (WRITE_WATER in granted()) client.deleteRecords(HydrationRecord::class, emptyList(), listOf(water(at)))
+    }
+
+    private fun water(at: Long) = "fulcro-acqua-$at"
 
     private fun asleep(s: SleepSessionRecord): Long {
         val awake = setOf(SleepSessionRecord.STAGE_TYPE_AWAKE, SleepSessionRecord.STAGE_TYPE_AWAKE_IN_BED, SleepSessionRecord.STAGE_TYPE_OUT_OF_BED)
@@ -92,6 +171,13 @@ class Health(private val context: Context) {
         val READ_HRV = HealthPermission.getReadPermission(HeartRateVariabilityRmssdRecord::class)
         val WRITE_EXERCISE = HealthPermission.getWritePermission(ExerciseSessionRecord::class)
         val WRITE_HEART = HealthPermission.getWritePermission(HeartRateRecord::class)
-        val PERMISSIONS = setOf(READ_SLEEP, READ_REST, READ_HRV, WRITE_EXERCISE, WRITE_HEART)
+        val READ_WEIGHT = HealthPermission.getReadPermission(WeightRecord::class)
+        val READ_EXERCISE = HealthPermission.getReadPermission(ExerciseSessionRecord::class)
+        val READ_STEPS = HealthPermission.getReadPermission(StepsRecord::class)
+        val READ_CALORIES = HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class)
+        val WRITE_WATER = HealthPermission.getWritePermission(HydrationRecord::class)
+        /** Quelli che servono all'acqua. */
+        val WATER = setOf(READ_WEIGHT, READ_EXERCISE, READ_STEPS, READ_CALORIES, WRITE_WATER)
+        val PERMISSIONS = setOf(READ_SLEEP, READ_REST, READ_HRV, WRITE_EXERCISE, WRITE_HEART) + WATER
     }
 }

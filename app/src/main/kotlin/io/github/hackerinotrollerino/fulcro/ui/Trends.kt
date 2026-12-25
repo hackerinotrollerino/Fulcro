@@ -154,6 +154,7 @@ private fun SessionSheet(model: AppModel, s: SessionRecord, onClose: () -> Unit)
             Figure("${s.minutes.coerceAtLeast(1)}", if (s.minutes <= 1) "minuto" else "minuti", Tint.ONE, Modifier.weight(1f))
             if (sets.isNotEmpty()) Figure("${sets.size}", "serie", Tint.TWO, Modifier.weight(1f))
             s.hrAvg?.let { Figure("$it", "battito medio", Tint.THREE, Modifier.weight(1.2f)) }
+            s.kcal?.let { Figure("$it", "calorie", Tint.TWO, Modifier.weight(1f)) }
         }
         HeartTrace(heart, s.startedAt)
         if (sets.isNotEmpty()) DoneSets("Cosa hai fatto", sets, felt = true)

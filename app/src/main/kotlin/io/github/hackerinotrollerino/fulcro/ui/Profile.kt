@@ -12,12 +12,9 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -25,11 +22,9 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,11 +33,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.health.connect.client.PermissionController
 import io.github.hackerinotrollerino.fulcro.AppModel
@@ -123,8 +114,8 @@ fun ProfileScreen(model: AppModel, padding: PaddingValues, onTest: () -> Unit) {
             Group("Salute e orologio") {
                 row("Connessione Salute", when {
                     !model.healthAvailable -> "Non disponibile su questo telefono."
-                    linked -> "Collegata. Legge sonno e battito a riposo, scrive le sessioni."
-                    else -> "Legge sonno e battito a riposo per dosare la sessione, e scrive gli allenamenti fatti."
+                    linked -> "Collegata. Legge sonno, battito, peso e movimento. Scrive le sessioni e quello che bevi."
+                    else -> "Legge sonno, battito, peso e movimento per dosare sessione e acqua. Scrive allenamenti e bevute."
                 }, Segni.Sonno, Tint.THREE) { if (model.healthAvailable) { if (linked) Icon(Segni.Fatto, "Collegata", tint = MaterialTheme.colorScheme.primary) else SmallButton("Collega") { askHealth(Health.PERMISSIONS) } } }
                 row("Orologio", model.watchName?.let { "$it, collegato" } ?: "Nessun orologio con Fulcro raggiungibile.", Segni.Orologio, Tint.ONE) {
                     if (model.watchName == null) SmallButton("Cerca", onClick = model::refresh) else Icon(Segni.Fatto, "Collegato", tint = MaterialTheme.colorScheme.primary)
@@ -154,7 +145,7 @@ fun ProfileScreen(model: AppModel, padding: PaddingValues, onTest: () -> Unit) {
         }
         item { Updates() }
     }
-    if (heart) HeartDialog(d.limits.maxHeartRate, { heart = false }) { v -> heart = false; model.update { it.copy(limits = it.limits.copy(maxHeartRate = v)) } }
+    if (heart) NumberDialog("Battito massimo", "Facoltativo. Se ne hai uno consigliato, scrivilo qui.", "battiti", heartRange, d.limits.maxHeartRate, "Vuoto: nessun limite", { heart = false }) { v -> heart = false; model.update { it.copy(limits = it.limits.copy(maxHeartRate = v)) } }
     pending?.let { copy ->
         AlertDialog({ pending = null }, title = { Text("Sostituire i dati attuali?") }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -173,27 +164,6 @@ fun ProfileScreen(model: AppModel, padding: PaddingValues, onTest: () -> Unit) {
     message?.let { AlertDialog({ message = null }, text = { Text(it) }, confirmButton = { TextButton({ message = null }) { Text("Ok") } }) }
     if (reporting) SymptomSheet("Cosa hai sentito?", { reporting = false }) { s -> reporting = false; told = s; model.report(s) }
     told?.let { Told(it) { told = null } }
-}
-
-@Composable
-private fun HeartDialog(current: Int?, onDismiss: () -> Unit, onSave: (Int?) -> Unit) {
-    var text by remember { mutableStateOf(current?.toString().orEmpty()) }
-    val value = text.toIntOrNull()
-    val wrong = text.isNotEmpty() && (value == null || value !in heartRange)
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    AlertDialog(onDismiss, title = { Text("Battito massimo") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Note("Facoltativo. Se ne hai uno consigliato, scrivilo qui.")
-                OutlinedTextField(text, { t -> text = t.filter(Char::isDigit).take(3) }, Modifier.fillMaxWidth().focusRequester(focus), suffix = { Text("battiti") }, isError = wrong && text.length > 1, singleLine = true,
-                    supportingText = { Text(if (wrong && text.length > 1) "Scrivi un numero tra ${heartRange.first} e ${heartRange.last}" else "Vuoto: nessun limite") },
-                    textStyle = MaterialTheme.typography.headlineSmall,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done), keyboardActions = KeyboardActions { if (!wrong) onSave(value) })
-            }
-        },
-        confirmButton = { TextButton({ onSave(value) }, enabled = !wrong) { Text("Salva") } },
-        dismissButton = { TextButton(onDismiss) { Text("Annulla") } })
 }
 
 @Composable

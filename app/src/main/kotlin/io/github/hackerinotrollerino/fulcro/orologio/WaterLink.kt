@@ -1,0 +1,115 @@
+package io.github.hackerinotrollerino.fulcro.orologio
+
+import android.net.Uri
+import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.net.toUri
+import com.google.android.gms.wearable.CapabilityClient
+import com.google.android.gms.wearable.CapabilityInfo
+import com.google.android.gms.wearable.DataClient
+import com.google.android.gms.wearable.DataEvent
+import com.google.android.gms.wearable.DataEventBuffer
+import com.google.android.gms.wearable.PutDataRequest
+import com.google.android.gms.wearable.Wearable
+import com.google.android.gms.wearable.WearableListenerService
+import io.github.hackerinotrollerino.fulcro.FulcroApp
+import io.github.hackerinotrollerino.fulcro.avvisi.WaterNudges
+import io.github.hackerinotrollerino.fulcro.core.Drink
+import io.github.hackerinotrollerino.fulcro.core.Move
+import io.github.hackerinotrollerino.fulcro.core.WaterPlan
+import io.github.hackerinotrollerino.fulcro.core.Wire
+import io.github.hackerinotrollerino.fulcro.core.drink
+import io.github.hackerinotrollerino.fulcro.fulcro
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** Chi avvisa quando è ora di bere: l'orologio, l'orologio ma adesso è lontano, oppure il telefono. */
+enum class Guard { OROLOGIO, LONTANO, TELEFONO }
+
+/**
+ * L'acqua fra telefono e orologio. Viaggia con elementi che restano scritti finché l'altro non li legge:
+ * un orologio spento o lontano si rimette in pari da solo, e niente va perso.
+ */
+class WaterLink(private val app: FulcroApp) {
+    private val data by lazy { Wearable.getDataClient(app) }
+    private var sent: WaterPlan? = null
+
+    var guard by mutableStateOf(Guard.TELEFONO)
+        private set
+
+    /** Manda all'orologio la giornata, se è cambiata. */
+    @Synchronized fun publish(plan: WaterPlan) {
+        if (plan == sent) return
+        sent = plan
+        data.putDataItem(PutDataRequest.create(Wire.ACQUA).setData(Wire.encode(plan)).setUrgent()).addOnFailureListener {
+            sent = null
+            Log.i(TAG, "Giornata non mandata: ${it.message}")
+        }
+    }
+
+    /** Guarda se l'orologio può avvisare da solo. Se non risponde in fretta ci pensa il telefono. */
+    suspend fun look(): Guard {
+        val found = runCatching {
+            withTimeoutOrNull(4_000) {
+                val client = Wearable.getCapabilityClient(app)
+                when {
+                    client.getCapability(Wire.CAPACITA_ACQUA, CapabilityClient.FILTER_REACHABLE).await().nodes.any { it.isNearby } -> Guard.OROLOGIO
+                    client.getCapability(Wire.CAPACITA_ACQUA, CapabilityClient.FILTER_ALL).await().nodes.isNotEmpty() -> Guard.LONTANO
+                    else -> null
+                }
+            }
+        }.onFailure { Log.i(TAG, "Orologio non raggiungibile: ${it.message}") }.getOrNull() ?: Guard.TELEFONO
+        withContext(Dispatchers.Main.immediate) { guard = found }
+        return found
+    }
+
+    /** Quello che l'orologio ha scritto mentre l'app non c'era. */
+    suspend fun collect() = runCatching {
+        val drinks = mutableListOf<Pair<Uri, Drink>>()
+        data.getDataItems("wear://*${Wire.BEVUTO}".toUri(), DataClient.FILTER_PREFIX).await().let { items ->
+            for (i in items) Wire.decodeDrink(i.uri.path, i.data)?.let { drinks += i.uri to it }
+            items.release()
+        }
+        var move: Move? = null
+        data.getDataItems("wear://*${Wire.GIORNATA}".toUri()).await().let { items ->
+            for (i in items) i.data?.let(Wire::decodeMove)?.let { move = it }
+            items.release()
+        }
+        take(drinks, move)
+    }.onFailure { Log.i(TAG, "Niente dall'orologio: ${it.message}") }
+
+    /** Segna quello che è arrivato. Dall'orologio si toglie solo dopo averlo salvato: se qualcosa va storto si riprova, e contarlo due volte non si può. */
+    internal suspend fun take(drinks: List<Pair<Uri, Drink>>, move: Move?) {
+        if (drinks.isEmpty() && move == null) return
+        withContext(Dispatchers.Main.immediate) {
+            val old = app.diary.data
+            var new = drinks.fold(old) { d, (_, one) -> d.drink(one.at, one.ml) }
+            move?.let { m -> (new.moves[m.date]?.merge(m) ?: m).let { if (it != new.moves[m.date]) new = new.copy(moves = new.moves + (m.date to it)) } }
+            if (new != old) app.diary.update { new }
+        }
+        if (drinks.isEmpty()) return
+        if (app.diary.settled()) for ((uri, _) in drinks) runCatching { data.deleteDataItems(uri).await() }
+        withContext(Dispatchers.Main.immediate) { app.sendWater() }
+    }
+
+    private companion object { const val TAG = "Acqua" }
+}
+
+/** Android la sveglia quando dall'orologio arriva una bevuta o il movimento della giornata, anche ad app chiusa. */
+class WatchDataService : WearableListenerService() {
+    override fun onDataChanged(events: DataEventBuffer) {
+        val items = events.filter { it.type == DataEvent.TYPE_CHANGED }.map { it.dataItem.uri to it.dataItem.data }
+        val drinks = items.mapNotNull { (uri, bytes) -> Wire.decodeDrink(uri.path, bytes)?.let { uri to it } }
+        val move = items.lastOrNull { it.first.path == Wire.GIORNATA }?.second?.let(Wire::decodeMove)
+        runCatching { runBlocking { applicationContext.fulcro.water.take(drinks, move) } }.onFailure { Log.e("Acqua", "Dati dall'orologio non salvati", it) }
+    }
+
+    override fun onCapabilityChanged(info: CapabilityInfo) {
+        runCatching { runBlocking { WaterNudges.takeOver(applicationContext) } }.onFailure { Log.e("Acqua", "Avviso non passato al telefono", it) }
+    }
+}

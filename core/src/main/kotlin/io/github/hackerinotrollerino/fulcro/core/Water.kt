@@ -265,10 +265,12 @@ data class WaterPlan(
     /** Aggiunge quello segnato qui e non ancora arrivato dall'altra parte. */
     fun plus(mine: List<Drink>): WaterPlan = if (mine.isEmpty()) this else copy(drinks = (drinks + mine).distinctBy { it.at }.sortedBy { it.at })
 
+    /** La stessa giornata vista da [today]: se è già domani e dal telefono non è arrivato niente, si riparte dall'obiettivo e dall'ora di sempre. */
+    fun rolled(today: LocalDate): WaterPlan = if (today <= day) this else copy(day = today, goal = base, from = dawn, sweatAt = null, sweat = 0)
+
     /** Quello che ha visto l'orologio prima ancora di dirlo al telefono: il risveglio e la fine di un allenamento. */
     fun seen(m: Move?, zone: ZoneId = ZoneId.systemDefault()): WaterPlan = if (m == null || m.date < day) this
-    // È già domani e il telefono non l'ha ancora detto.
-    else if (m.date > day) copy(day = m.date, goal = base, from = dawn, sweatAt = null, sweat = 0).seen(m, zone)
+    else if (m.date > day) rolled(m.date).seen(m, zone)
     else copy(
         from = m.woke?.let { Water.minute(it, zone) }?.coerceIn(4 * 60, 13 * 60)?.takeIf { it < to - 60 && !fixed } ?: from,
         sweatAt = listOfNotNull(sweatAt, m.sweatAt).maxOrNull(), sweat = if ((m.sweatAt ?: 0) > (sweatAt ?: 0) + 10 * 60_000L) 0 else sweat)

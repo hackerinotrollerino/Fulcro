@@ -18,6 +18,7 @@ import io.github.hackerinotrollerino.fulcro.core.SetRecord
 import io.github.hackerinotrollerino.fulcro.core.Step
 import io.github.hackerinotrollerino.fulcro.core.Vitality
 import io.github.hackerinotrollerino.fulcro.core.WatchView
+import io.github.hackerinotrollerino.fulcro.core.Water
 import io.github.hackerinotrollerino.fulcro.dati.Diary
 import java.time.LocalDate
 import kotlinx.coroutines.CoroutineScope
@@ -69,6 +70,16 @@ class Workout(private val diary: Diary, private val out: Outside, private val cl
     var pending by mutableStateOf(diary.session()?.takeIf { s -> s.records.isNotEmpty() && diary.data.sessions.none { it.startedAt == s.startedAt } })
         private set
 
+    /** Nel recupero in corso conviene bere un sorso. */
+    var sip by mutableStateOf(false)
+        private set
+    /** Le calorie della sessione, dall'orologio; null se non le ha mandate. */
+    var kcal by mutableStateOf<Int?>(null)
+        private set
+
+    private var sipAt = 0L
+    /** Le calorie prima di un'interruzione: l'orologio poi ricomincia da zero. */
+    private var spent = 0
     private var before: List<SetRecord> = emptyList()
     private var ticking: Job? = null
     private var sent: WatchView? = null
@@ -86,6 +97,8 @@ class Workout(private val diary: Diary, private val out: Outside, private val cl
     fun start(plan: Plan.Session) {
         if (runner != null || pending != null) return
         clock.align()
+        spent = 0
+        kcal = null
         begin(SessionRunner(plan, LocalDate.now(), clock.now()), diary.data.history)
     }
 
@@ -103,9 +116,11 @@ class Workout(private val diary: Diary, private val out: Outside, private val cl
         saved = false
         score = null
         closing = FINITA
+        sip = false
+        sipAt = now
         out.open(diary.data.voice)
         out.say(Coach.phase(r))
-        diary.keep(r.save(before.size))
+        diary.keep(save(r))
         sync(true)
         ticking = scope.launch { while (true) { delay(200); tick() } }
     }
@@ -123,7 +138,7 @@ class Workout(private val diary: Diary, private val out: Outside, private val cl
     fun putAside() {
         val r = runner ?: return
         if (r.state.phase == Phase.FINE) return close()
-        val s = r.save(before.size).takeIf { it.records.isNotEmpty() }
+        val s = save(r).takeIf { it.records.isNotEmpty() }
         diary.keep(s)
         out.send(WatchView(Phase.FINE, "Sessione in sospeso", "Riprendila dal telefono"))
         clear()
@@ -135,6 +150,9 @@ class Workout(private val diary: Diary, private val out: Outside, private val cl
         clock.align()
         val r = SessionRunner.restore(s, clock.now()) ?: return closePending()
         pending = null
+        // Se l'orologio ha ricominciato da zero se ne accorge burnt: qui non si può sapere.
+        spent = 0
+        kcal = s.kcal
         begin(r, diary.data.history.take(s.before))
     }
 
@@ -188,6 +206,7 @@ class Workout(private val diary: Diary, private val out: Outside, private val cl
         live = new
         if (r.records.size != count) diary.update { it.copy(history = before + r.records) }
         if (new.phase != old.phase) {
+            thirst(new.phase)
             when (new.phase) {
                 Phase.FERMO -> out.buzz(4, true)
                 Phase.PRONTO -> if (old.phase == Phase.RECUPERO) out.buzz(1)
@@ -195,11 +214,11 @@ class Workout(private val diary: Diary, private val out: Outside, private val cl
                 else -> Unit
             }
             if (new.phase == Phase.SERIE) { step = r.timed(now)?.step; rep = 0 }
-            if (new.pausedAt == null) out.say(Coach.phase(r))
+            if (new.pausedAt == null) out.say(Coach.phase(r) + if (sip) " Bevi un sorso." else "")
             if (new.phase == Phase.FINE) finish(r)
         } else if (new.pausedAt != null && old.pausedAt == null) out.quiet()
         if (new.phase != old.phase || new.pausedAt != old.pausedAt) {
-            if (new.phase != Phase.FINE) diary.keep(r.save(before.size))
+            if (new.phase != Phase.FINE) diary.keep(save(r))
             sync(true)
         }
     }
@@ -209,6 +228,25 @@ class Workout(private val diary: Diary, private val out: Outside, private val cl
         val at = clock.now()
         for ((bpm, age) in beats) act { it.heart(at - age, bpm) }
     }
+
+    /** Le calorie bruciate finora, contate dall'orologio. Se tornano indietro vuol dire che ha ricominciato. */
+    fun burnt(total: Int) {
+        if (runner == null || live?.phase == Phase.FINE) return
+        val now = total + spent
+        if (now < (kcal ?: 0)) spent = kcal ?: 0
+        kcal = total + spent
+    }
+
+    /** Un sorso ogni tanto, solo nei recuperi e solo nelle sessioni abbastanza lunghe da averne bisogno. */
+    private fun thirst(phase: Phase) {
+        val d = diary.data
+        if (phase == Phase.RECUPERO && d.water.on && d.water.sips && !Water.paused(d) && now - sipAt >= SORSO_MS) { sip = true; sipAt = now }
+        else if (phase == Phase.SERIE || phase == Phase.FINE || phase == Phase.FERMO) sip = false
+    }
+
+    fun sipped() { sip = false }
+
+    private fun save(r: SessionRunner) = r.save(before.size).copy(kcal = kcal)
 
     /** Dal polso o dalla notifica. */
     fun command(c: Command) {
@@ -242,7 +280,7 @@ class Workout(private val diary: Diary, private val out: Outside, private val cl
         val r = runner ?: return
         diary.update { it.copy(history = before + r.records) }
         // L'ultima serie si valuta a sessione finita, e può cambiare quanto vale.
-        if (saved) { settle(r); sync(true) } else diary.keep(r.save(before.size))
+        if (saved) { settle(r); sync(true) } else diary.keep(save(r))
     }
 
     /** Accende o spegne la voce, anche a sessione iniziata. */
@@ -279,7 +317,7 @@ class Workout(private val diary: Diary, private val out: Outside, private val cl
     private fun finish(r: SessionRunner) {
         if (!saved && r.records.isNotEmpty()) {
             saved = true
-            diary.add(r.summary(clock.now()), before + r.records)
+            diary.add(r.summary(clock.now()).copy(kcal = kcal), before + r.records)
             settle(r)
         }
         // Solo dopo averla salvata: se Android chiude proprio qui, meglio trovarla due volte che nessuna.
@@ -329,7 +367,7 @@ class Workout(private val diary: Diary, private val out: Outside, private val cl
             s.phase == Phase.FERMO -> "Siediti e respira"
             s.phase == Phase.FINE -> closing
             s.pausedAt != null -> "In pausa"
-            s.phase == Phase.RECUPERO -> "Recupero"
+            s.phase == Phase.RECUPERO -> if (sip) "Bevi un sorso" else "Recupero"
             timed?.step == Step.PREPARATI -> "Mettiti in posizione"
             timed?.step == Step.CAMBIA -> "Cambia lato"
             r.item.sets == 1 -> r.item.exercise.dose.label(s.target, true)
@@ -347,5 +385,7 @@ class Workout(private val diary: Diary, private val out: Outside, private val cl
         const val RIPETI_MS = 5_000L
         /** Dopo tanto tempo senza che succeda niente la sessione si mette da parte: non deve consumare batteria per ore. */
         const val DIMENTICATA_MS = 45 * 60_000L
+        /** Ogni quanto si ricorda di bere un sorso. */
+        const val SORSO_MS = 12 * 60_000L
     }
 }

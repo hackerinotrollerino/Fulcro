@@ -278,6 +278,7 @@ private fun Resting(model: AppModel, r: SessionRunner, s: SessionState) {
             Note(if (s.set > 1) "Poi la serie ${s.set} di ${r.item.sets}" else "Poi ${r.item.exercise.name}, ${r.item.exercise.dose.label(s.target, true)}")
         }
     }
+    if (model.sip) SipRow(model::sipped)
     Rating(model, r, s)
 }
 
@@ -354,7 +355,9 @@ private fun Summary(model: AppModel, r: SessionRunner, s: SessionState) {
                 Figure("$minutes", if (minutes == 1) "minuto" else "minuti", Tint.ONE, Modifier.weight(1f))
                 Figure("${r.records.size}", "serie", Tint.TWO, Modifier.weight(1f))
                 if (beats.isNotEmpty()) Figure("${beats.average().toInt()}", "battito medio", Tint.THREE, Modifier.weight(1.2f))
+                model.kcal?.let { Figure("$it", "calorie", Tint.TWO, Modifier.weight(1f)) }
             }
+            if (r.records.isNotEmpty()) Refill(model, r.startedAt)
             if (s.holds > 0) Panel(color = MaterialTheme.colorScheme.errorContainer) {
                 Text("Hai superato il limite ${n(s.holds, "volta", "volte")}. Resta seduto finché il battito scende.", style = MaterialTheme.typography.bodyLarge)
             }

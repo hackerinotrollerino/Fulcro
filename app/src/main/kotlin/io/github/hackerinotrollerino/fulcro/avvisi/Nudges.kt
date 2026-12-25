@@ -56,7 +56,7 @@ object Nudges {
         ring(alarms, at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), alarm(context, kind, 0))
     }
 
-    private fun ring(alarms: AlarmManager, at: Long, alarm: PendingIntent) =
+    internal fun ring(alarms: AlarmManager, at: Long, alarm: PendingIntent) =
         if (alarms.canScheduleExactAlarms()) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm) else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm)
 
     internal fun later(context: Context) {
