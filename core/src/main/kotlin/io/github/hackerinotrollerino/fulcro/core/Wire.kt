@@ -17,6 +17,10 @@ object Wire {
     const val ACQUA = "/fulcro/acqua"
     /** Dall'orologio: una bevuta, con l'ora in fondo al percorso. Il telefono la segna e la toglie. */
     const val BEVUTO = "/fulcro/bevuto"
+    /** Dall'orologio: passi, calorie e risveglio di oggi. */
+    const val GIORNATA = "/fulcro/giornata"
+    /** Dall'orologio, durante la sessione: le calorie bruciate finora. */
+    const val CALORIE = "/fulcro/calorie"
     /** L'orologio la dichiara quando può avvisare da solo: allora il telefono tace. */
     const val CAPACITA_ACQUA = "fulcro_acqua"
 
@@ -36,6 +40,10 @@ object Wire {
     fun decodeWater(bytes: ByteArray): WaterPlan? = runCatching { json.decodeFromString(WaterPlan.serializer(), bytes.decodeToString()) }.getOrNull()
         // Con valori impossibili gli avvisi non avrebbero senso: meglio aspettare il prossimo messaggio.
         ?.takeIf { it.glass > 0 && it.from in 0 until 24 * 60 && it.to in it.from + 1 until 24 * 60 }
+    fun encode(move: Move): ByteArray = json.encodeToString(Move.serializer(), move).encodeToByteArray()
+    fun decodeMove(bytes: ByteArray): Move? = runCatching { json.decodeFromString(Move.serializer(), bytes.decodeToString()) }.getOrNull()
+        ?.takeIf { (it.steps ?: 0) in 0..200_000 && (it.kcal ?: 0) in 0..20_000 }
+    fun decodeCalories(bytes: ByteArray): Int? = bytes.decodeToString().toIntOrNull()?.takeIf { it in 1..5000 }
     /** Il percorso di una bevuta e il suo contrario. */
     fun path(drink: Drink) = "$BEVUTO/${drink.at}"
     fun encode(drink: Drink): ByteArray = drink.ml.toString().encodeToByteArray()

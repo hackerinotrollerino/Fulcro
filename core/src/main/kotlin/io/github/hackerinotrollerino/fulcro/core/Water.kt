@@ -25,15 +25,31 @@ enum class Shade(val label: String, val advice: String, val extra: Int) {
     SCURA("Giallo scuro", "Sei a corto d'acqua: un bicchiere adesso e un altro fra mezz'ora.", 500),
 }
 
-/** Un allenamento registrato da un'altra app. [rpe]: quanto fa sudare, sulla stessa scala delle serie. */
+/** Un allenamento registrato da un'altra app. [rpe]: quanto fa sudare, sulla stessa scala delle serie. [kcal]: le calorie totali, se si sanno. */
 @Serializable
-data class Activity(val start: Long, val end: Long, val rpe: Int, val name: String)
+data class Activity(val start: Long, val end: Long, val rpe: Int, val name: String, val kcal: Int? = null)
 
-/** Quello che manca lo decide l'app: [goal] dal peso e dal sesso, [from] e [to] (minuti dalla mezzanotte) dal sonno. [sips]: i sorsi durante la sessione. */
+/**
+ * Quanto ti sei mosso oggi, visto dall'orologio o da Connessione Salute. [steps] e [kcal] (anche quelle bruciate stando fermi) sono il totale dalla mezzanotte fino ad [at].
+ * [woke]: quando ti sei svegliato; [sweatAt]: quando è finito l'ultimo allenamento, con qualunque app.
+ */
+@Serializable
+data class Move(val date: LocalDate, val at: Long, val steps: Int? = null, val kcal: Int? = null, val woke: Long? = null, val sweatAt: Long? = null) {
+    /** Due letture dello stesso giorno: i totali possono solo crescere. */
+    fun merge(o: Move): Move {
+        fun top(a: Int?, b: Int?) = listOfNotNull(a, b).maxOrNull()
+        val newer = if ((o.kcal ?: 0) >= (kcal ?: 0)) o else this
+        return Move(date, newer.at, top(steps, o.steps), top(kcal, o.kcal), listOfNotNull(woke, o.woke).minOrNull(), listOfNotNull(sweatAt, o.sweatAt).maxOrNull())
+    }
+}
+
+/**
+ * Quello che manca lo decide l'app: [goal] dal peso e dal sesso, [from] e [to] (minuti dalla mezzanotte) dal sonno.
+ * [sips]: i sorsi durante la sessione. [auto]: un avviso senza risposta vale come bevuto. */
 @Serializable
 data class WaterSettings(
     val on: Boolean = true, val sex: Sex? = null, val kilos: Int? = null, val goal: Int? = null, val glass: Int = 250,
-    val from: Int? = null, val to: Int? = null, val sips: Boolean = true,
+    val from: Int? = null, val to: Int? = null, val sips: Boolean = true, val auto: Boolean = false,
 ) {
     internal fun clean() = copy(kilos = kilos?.takeIf { it in KILOS }, goal = goal?.takeIf { it in GOAL }, glass = glass.takeIf { it in GLASS } ?: 250,
         from = from?.takeIf { it in 0 until 24 * 60 }, to = to?.takeIf { it in 0 until 24 * 60 })
@@ -46,8 +62,8 @@ data class WaterSettings(
 }
 
 /** Da cosa è fatto l'obiettivo di un giorno, in millilitri. */
-class WaterGoal(val base: Int, val effort: Int, val heat: Int, val shade: Int) {
-    val total get() = (base + effort + heat + shade).coerceAtMost(Water.MOST)
+class WaterGoal(val base: Int, val effort: Int, val move: Int, val heat: Int, val shade: Int) {
+    val total get() = (base + effort + move + heat + shade).coerceAtMost(Water.MOST)
 }
 
 /** Quanto si è sudato in un allenamento. [name] manca per le sessioni di Fulcro. */
@@ -58,6 +74,7 @@ class WaterDay(val date: LocalDate, val ml: Int, val goal: Int) { val reached ge
 /**
  * Quanto bere. Le cifre vengono dai valori di riferimento EFSA del 2010 (2,5 litri al giorno per gli uomini e 2 per le donne, cibo compreso:
  * dalle bevande ne arriva circa l'80%) e dal documento ACSM del 2007 su esercizio e liquidi. Sono stime per adulti sani, non una prescrizione.
+ * Con le calorie dell'orologio il conto è più diretto: quasi tutta l'energia spesa diventa calore, e smaltirlo costa circa un millilitro di sudore per caloria.
  */
 object Water {
     /** Oltre non si va, qualunque sia la somma. */
@@ -76,6 +93,9 @@ object Water {
     private val WAKE = 5 * 60..11 * 60
     private val STOP = 19 * 60..23 * 60
     private const val HOUR = 3_600_000L
+    /** Quello che ci si muove in una giornata normale: circa 8000 passi, o un terzo delle calorie bruciate stando fermi. */
+    const val STEPS = 8000
+    private const val NORMAL = 0.35
 
     fun kilos(d: AppData): Int? = d.water.kilos ?: d.kilos
 
@@ -90,8 +110,8 @@ object Water {
         // Cambiare peso o obiettivo non riscrive i giorni passati.
         val base = d.bases[day]?.takeIf { day < today } ?: base(d)
         val hot = day in d.hot
-        val lost = sweat(d, day).sumOf { it.ml } * REFUND * if (hot) WARM else 1.0
-        return WaterGoal(base, round(lost).coerceAtMost(2000), if (hot) HEAT else 0, d.shades[day]?.extra ?: 0)
+        val back = REFUND * if (hot) WARM else 1.0
+        return WaterGoal(base, round(sweat(d, day).sumOf { it.ml } * back).coerceAtMost(2000), round(move(d, day) * back), if (hot) HEAT else 0, d.shades[day]?.extra ?: 0)
     }
 
     /** Quello che si è perso sudando, allenamento per allenamento. */
@@ -101,16 +121,32 @@ object Water {
             val sets = d.setsOf(s)
             val seconds = sets.sumOf { seconds(it) }
             val rpe = if (seconds == 0) USUAL else sets.sumOf { rpe(it) * seconds(it) } / seconds
-            Sweat(s.startedAt, s.minutes, sweat(s.minutes, rpe, kilos(d)), null)
+            Sweat(s.startedAt, s.minutes, burnt(s.kcal, s.minutes, d) ?: sweat(s.minutes, rpe, kilos(d)), null)
         }
         // La stessa corsa può arrivare da due app, e l'orologio può aver registrato anche la sessione di Fulcro: ogni minuto conta una volta sola.
         val taken = own.map { it.startedAt to it.endedAt }.toMutableList()
         val others = d.activities.filter { date(it.start, zone) == day }.sortedByDescending { it.end - it.start }.mapNotNull { a ->
             val minutes = ((a.start until a.end step 60_000).count { t -> taken.none { t >= it.first && t < it.second } })
             taken += a.start to a.end
-            if (minutes < 5) null else Sweat(a.start, minutes, sweat(minutes, a.rpe.toDouble(), kilos(d)), a.name)
+            if (minutes < 5) null else Sweat(a.start, minutes, burnt(a.kcal, minutes, d)?.takeIf { minutes * 60_000L >= (a.end - a.start) * 9 / 10 } ?: sweat(minutes, a.rpe.toDouble(), kilos(d)), a.name)
         }
         return (sessions + others).sortedBy { it.start }
+    }
+
+    /** Le calorie che si bruciano comunque, stando fermi: circa una all'ora per chilo. */
+    private fun resting(minutes: Int, d: AppData) = minutes * (kilos(d) ?: d.water.sex?.kilos ?: 65) / 60.0
+
+    /** Il sudore dalle calorie misurate; niente se il numero non sta in piedi (sensore partito tardi, orologio tolto). */
+    private fun burnt(kcal: Int?, minutes: Int, d: AppData): Int? = kcal?.let { it - resting(minutes, d) }?.takeIf { it in minutes * 1.0..minutes * 22.0 }?.roundToInt()
+
+    /** Il sudore del resto della giornata: conta solo quello che va oltre una giornata normale, già compresa nel valore di partenza. */
+    fun move(d: AppData, day: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Int {
+        val m = d.moves[day] ?: return 0
+        val trained = sweat(d, day, zone).sumOf { it.ml }
+        val whole = resting(24 * 60, d)
+        val extra = m.kcal?.let { it - resting(if (date(m.at, zone) == day) minute(m.at, zone) else 24 * 60, d) - trained - whole * NORMAL }
+            ?: m.steps?.let { (it - STEPS) * 0.045 * whole / (24 * 70) - trained } ?: 0.0
+        return extra.roundToInt().coerceIn(0, 1200)
     }
 
     /** Lo sforzo detto dall'utente, altrimenti quello previsto per l'esercizio. */
@@ -121,8 +157,8 @@ object Water {
     internal fun sweat(minutes: Int, rpe: Double, kilos: Int?): Int =
         (minutes.coerceAtMost(240) * (4 + (rpe - 9) * 1.3).coerceIn(4.0, 13.0) * (kilos ?: 70) / 70).roundToInt()
 
-    /** L'ora a cui si comincia: quella scelta, altrimenti quella in cui ti svegli di solito. */
-    fun from(d: AppData, today: LocalDate): Int = d.water.from ?: usual(d, today) { it.woke }?.coerceIn(WAKE) ?: (8 * 60)
+    /** L'ora a cui si comincia: quella scelta, altrimenti quando ti sei svegliato oggi, altrimenti quando ti svegli di solito. */
+    fun from(d: AppData, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Int = d.water.from ?: d.moves[today]?.woke?.let { minute(it, zone) }?.coerceIn(4 * 60, 13 * 60) ?: usual(d, today) { it.woke }?.coerceIn(WAKE) ?: (8 * 60)
 
     /** L'ora dell'ultimo bicchiere: due ore prima di dormire, così non ci si alza di notte. */
     fun to(d: AppData, today: LocalDate): Int =
@@ -139,9 +175,9 @@ object Water {
     /** Tutto quello che serve per avvisare, senza più bisogno del diario: è anche quello che riceve l'orologio. */
     fun plan(d: AppData, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): WaterPlan {
         val sweat = sweat(d, today, zone)
-        val last = d.sessions.filter { it.date == today }.maxOfOrNull { it.endedAt }
-        return WaterPlan(d.water.on && !paused(d), today, goal(d, today).total, base(d), d.water.glass, from(d, today), to(d, today), d.drinks.takeLastWhile { date(it.at, zone) >= today },
-            last, sweat.sumOf { it.ml }, d.symptoms.any { !it.symptom.serious && it.date >= today.minusDays(1) })
+        val last = listOfNotNull(d.sessions.filter { it.date == today }.maxOfOrNull { it.endedAt }, d.moves[today]?.sweatAt).maxOrNull()
+        return WaterPlan(d.water.on && !paused(d), today, goal(d, today).total, base(d), d.water.glass, from(d, today, zone), to(d, today), d.drinks.takeLastWhile { date(it.at, zone) >= today },
+            last, sweat.sumOf { it.ml }, d.symptoms.any { !it.symptom.serious && it.date >= today.minusDays(1) }, d.water.auto, d.water.from != null)
     }
 
     fun drunk(d: AppData, day: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Int = d.drinks.filter { date(it.at, zone) == day }.sumOf { it.ml }
@@ -191,7 +227,7 @@ object Water {
     private fun round(ml: Double) = (ml / 50).roundToInt() * 50
 
     internal fun date(at: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
-    private fun minute(at: Long, zone: ZoneId) = Instant.ofEpochMilli(at).atZone(zone).let { it.hour * 60 + it.minute }
+    internal fun minute(at: Long, zone: ZoneId) = Instant.ofEpochMilli(at).atZone(zone).let { it.hour * 60 + it.minute }
 }
 
 /** Segna una bevuta. Con lo stesso [at] non si aggiunge due volte. */
@@ -212,13 +248,28 @@ data class WaterCall(val moment: WaterMoment, val title: String, val text: Strin
 @Serializable
 data class WaterPlan(
     val on: Boolean, val day: LocalDate, val goal: Int, val base: Int, val glass: Int, val from: Int, val to: Int, val drinks: List<Drink>,
-    val sweatAt: Long? = null, val sweat: Int = 0, val unwell: Boolean = false,
+    val sweatAt: Long? = null, val sweat: Int = 0, val unwell: Boolean = false, val auto: Boolean = false,
+    /** L'ora di inizio l'ha scelta l'utente: il risveglio non la sposta. */
+    val fixed: Boolean = false,
 ) {
     fun goal(today: LocalDate) = if (today == day) goal else base
     fun drunk(today: LocalDate, zone: ZoneId = ZoneId.systemDefault()) = drinks.filter { Water.date(it.at, zone) == today }.sumOf { it.ml }
 
     /** Aggiunge quello segnato qui e non ancora arrivato dall'altra parte. */
     fun plus(mine: List<Drink>): WaterPlan = if (mine.isEmpty()) this else copy(drinks = (drinks + mine).distinctBy { it.at }.sortedBy { it.at })
+
+    /** Quello che ha visto l'orologio prima ancora di dirlo al telefono: il risveglio e la fine di un allenamento. */
+    fun seen(m: Move?, zone: ZoneId = ZoneId.systemDefault()): WaterPlan = if (m == null || m.date != day) this else copy(
+        from = m.woke?.let { Water.minute(it, zone) }?.coerceIn(4 * 60, 13 * 60)?.takeIf { it < to - 60 && !fixed } ?: from,
+        sweatAt = listOfNotNull(sweatAt, m.sweatAt).maxOrNull(), sweat = if ((m.sweatAt ?: 0) > (sweatAt ?: 0) + 10 * 60_000L) 0 else sweat)
+
+    /** L'avviso delle [ring] è rimasto senza risposta. */
+    fun missed(now: Long, ring: Long, later: Long = 0, zone: ZoneId = ZoneId.systemDefault()): Boolean =
+        Water.date(now, zone).let { today -> Water.date(ring, zone) == today && last(today, zone) < ring && later < ring }
+
+    /** Con "Segna da solo" un avviso senza risposta, dopo un po', diventa una bevuta: è questa, da segnare adesso. */
+    fun silent(now: Long, ring: Long, later: Long = 0, zone: ZoneId = ZoneId.systemDefault()): Drink? =
+        if (auto && missed(now, ring, later, zone) && now >= ring + SILENCE) Drink(ring, glass) else null
 
     /** Quanto si è bevuto nell'ultima ora. */
     fun lately(now: Long) = drinks.filter { it.at > now - HOUR && it.at <= now }.sumOf { it.ml }
@@ -238,7 +289,15 @@ data class WaterPlan(
     fun next(now: Long, ring: Long = 0, later: Long = 0, zone: ZoneId = ZoneId.systemDefault()): Long? {
         if (!on) return null
         val today = Water.date(now, zone)
-        return today(now, today, ring, later, zone) ?: at(today.plusDays(1), from, zone)
+        // Se il silenzio vale come un sì, i conti del prossimo avviso si fanno come se si fosse bevuto.
+        val sure = if (auto && missed(now, ring, later, zone)) plus(listOf(Drink(ring, glass))) else this
+        return sure.today(now, today, ring, later, zone) ?: at(today.plusDays(1), from, zone)
+    }
+
+    /** Quando mettere la sveglia: al prossimo avviso, oppure prima se c'è da segnare una bevuta data per fatta ([silent]). */
+    fun wake(now: Long, ring: Long = 0, later: Long = 0, zone: ZoneId = ZoneId.systemDefault()): Long? {
+        val next = next(now, ring, later, zone) ?: return null
+        return if (auto && missed(now, ring, later, zone)) minOf(next, maxOf(ring + SILENCE, now)) else next
     }
 
     /** Vero se è il momento di avvisare. */
@@ -316,6 +375,8 @@ data class WaterPlan(
         private const val AFTER = 5 * 60_000L
         /** Quanto dura "Più tardi". */
         const val LATER = 30 * 60_000L
+        /** Dopo quanto un avviso senza risposta si dà per bevuto, se l'utente l'ha chiesto. */
+        const val SILENCE = 20 * 60_000L
 
         internal fun at(day: LocalDate, minute: Int, zone: ZoneId): Long = day.atTime(minute / 60, minute % 60).atZone(zone).toInstant().toEpochMilli()
     }

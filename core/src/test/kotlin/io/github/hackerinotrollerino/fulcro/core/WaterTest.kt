@@ -71,7 +71,71 @@ class WaterTest {
         assertEquals("quello che avanza conta", listOf(null, "Camminata"), Water.sweat(man.trained(hard, 30).copy(activities = listOf(Activity(at(18, 20), at(19), 9, "Camminata"))), day, rome).map { it.name })
     }
 
+    @Test fun `con le calorie dell'orologio il sudore si calcola da quelle`() {
+        val d = man.trained(hard, 30)
+        fun with(kcal: Int?) = Water.sweat(d.copy(sessions = d.sessions.map { it.copy(kcal = kcal) }), day, rome).single().ml
+        assertEquals("tolte quelle che si bruciano stando fermi", 265, with(300))
+        assertTrue(with(400) > with(300)); assertEquals("un numero impossibile non conta", with(null), with(5)); assertEquals(with(null), with(4000))
+        assertTrue("stima e misura si somigliano", with(300) in with(null) * 6 / 10..with(null) * 14 / 10)
+    }
+
+    @Test fun `una giornata movimentata alza l'obiettivo, una normale no`() {
+        fun goal(steps: Int?, kcal: Int?, d: AppData = man) = Water.goal(d.copy(moves = mapOf(day to Move(day, at(23, 59), steps, kcal))), day).total
+        assertEquals(listOf(2000, 2000), listOf(goal(6000, null), goal(null, 2100)))
+        assertTrue("${goal(20_000, null)}", goal(20_000, null) in 2550..2750); assertTrue("${goal(null, 2850)}", goal(null, 2850) in 2550..2750)
+        val d = man.trained(hard, 45)
+        assertEquals("l'allenamento non si conta due volte", Water.goal(d, day).total, goal(null, 2250 + Water.sweat(d, day).single().ml, d))
+        val noon = man.copy(moves = mapOf(day to Move(day, at(12), 5000, 1100)))
+        assertEquals("a mezzogiorno si toglie mezza giornata a riposo", 2000, Water.goal(noon, day).total)
+        assertTrue(goal(90_000, null) <= 2000 + 1500)
+    }
+
+    @Test fun `le letture di telefono e orologio si uniscono senza tornare indietro`() {
+        val a = Move(day, at(12), 5000, 1200, woke = at(7, 10))
+        val b = Move(day, at(13), 4800, 1300, woke = at(7, 30), sweatAt = at(12, 30))
+        val both = Move(day, at(13), 5000, 1300, at(7, 10), at(12, 30))
+        assertEquals(both, a.merge(b)); assertEquals(both, b.merge(a)); assertEquals(a, a.merge(a)); assertEquals(a, Wire.decodeMove(Wire.encode(a)))
+        assertNull(Wire.decodeMove(Wire.encode(a.copy(steps = -4)))); assertEquals(120, Wire.decodeCalories("120".encodeToByteArray())); assertNull(Wire.decodeCalories("x".encodeToByteArray()))
+    }
+
     // ---- Quando
+
+    @Test fun `il primo avviso arriva quando ti svegli davvero`() {
+        val lazy = Move(day, at(10, 20), woke = at(10, 20))
+        assertEquals(10 * 60 + 20, Water.from(man.copy(moves = mapOf(day to lazy)), day, rome))
+        assertEquals("sull'orologio vale subito, prima che lo sappia il telefono", day.atTime(10, 20), time(plan(man).seen(lazy, rome).next(at(10, 20), at(21, 0, day.minusDays(1)), 0, rome)))
+        val fixed = man.copy(water = man.water.copy(from = 9 * 60))
+        assertEquals("l'ora scelta a mano resta", 9 * 60 to 9 * 60, Water.from(fixed.copy(moves = mapOf(day to lazy)), day, rome) to plan(fixed).seen(lazy, rome).from)
+        assertEquals("quello di ieri non conta", plan(man), plan(man).seen(lazy.copy(date = day.minusDays(1)), rome))
+    }
+
+    @Test fun `un allenamento fatto con un'altra app si riconosce`() {
+        val p = plan(man.drink(at(9), 250, rome)).seen(Move(day, at(12), sweatAt = at(12)), rome)
+        assertEquals(day.atTime(12, 5), time(p.next(at(12, 1), at(11), 0, rome))); assertEquals(WaterMoment.ALLENAMENTO, p.call(at(12, 5), rome).moment)
+        assertEquals("anche dal telefono", at(12), plan(man.copy(moves = mapOf(day to Move(day, at(12), sweatAt = at(12))))).sweatAt)
+    }
+
+    @Test fun `con segna da solo chi non risponde ha bevuto`() {
+        val manual = plan(man)
+        val auto = plan(man.copy(water = man.water.copy(auto = true)))
+        val ring = at(10)
+        assertTrue(manual.missed(ring + 1, ring, 0, rome)); assertNull(manual.silent(at(11), ring, 0, rome))
+        assertNull("prima si aspetta", auto.silent(ring + 60_000, ring, 0, rome)); assertEquals(Drink(ring, 250), auto.silent(at(10, 20), ring, 0, rome))
+        assertNull("ha detto più tardi", auto.silent(at(10, 25), ring, ring + WaterPlan.LATER, rome)); assertNull("ieri", auto.silent(at(9), at(20, 0, day.minusDays(1)), 0, rome))
+        assertEquals("il prossimo avviso non cambia quando la bevuta si segna", auto.next(at(10, 1), ring, 0, rome), auto.plus(listOf(Drink(ring, 250))).next(at(10, 21), ring, 0, rome))
+        assertEquals("la sveglia suona anche per segnarla", at(10, 20) to auto.next(at(10, 1), ring, 0, rome), auto.wake(at(10, 1), ring, 0, rome) to manual.plus(listOf(Drink(ring, 250))).wake(at(10, 1), ring, 0, rome))
+        assertFalse("ma non è un avviso", auto.due(at(10, 20), ring, 0, rome))
+        // Una giornata intera senza toccare niente.
+        var d = man.copy(water = man.water.copy(auto = true)); var last = 0L; var now = at(6); var rings = 0
+        while (true) {
+            now = plan(d).wake(now, last, 0, rome)!!
+            if (Water.date(now, rome) != day) break
+            plan(d).silent(now, last, 0, rome)?.let { d = d.drink(it.at, it.ml, rome) }
+            if (plan(d).due(now, last, 0, rome)) { last = now; rings++ }
+            now += 1000
+        }
+        assertEquals(2000 to 8, Water.drunk(d, day, rome) to rings)
+    }
 
     @Test fun `gli orari si imparano dal sonno`() {
         assertEquals(8 * 60 to 21 * 60 + 30, Water.from(man, day) to Water.to(man, day))
