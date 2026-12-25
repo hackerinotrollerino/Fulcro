@@ -76,6 +76,8 @@ class HeartService : LifecycleService() {
     private var wrist = WristAlarm(null)
     private var limit: Int? = null
     private var started = false
+    /** Le calorie dette per ultime al telefono. */
+    private var burnt = 0
     /** L'ultima richiesta di avvio: se ne arriva una mentre si sta chiudendo, si riparte. */
     private var latest = 0
     private var buzzing: Job? = null
@@ -94,6 +96,7 @@ class HeartService : LifecycleService() {
             update.latestMetrics.getData(DataType.HEART_RATE_BPM).filter { it.value > 0 }
                 .map { it.value.toInt() to it.timeDurationFromBoot.toMillis().coerceIn(now - 60_000, now) }.sortedBy { it.second }
                 .takeIf { it.isNotEmpty() }?.let(::beats)
+            update.latestMetrics.getData(DataType.CALORIES_TOTAL)?.total?.toInt()?.takeIf { it > 0 && it != burnt }?.let { burnt = it; send(Wire.CALORIE, Wire.encode(it)); if (BuildConfig.DEBUG) Log.d(TAG, "Calorie $it") }
             if (update.exerciseStateInfo.state.isEnded && started) {
                 started = false
                 current.update { it.copy(problem = "Un'altra app ha preso il sensore") }
@@ -119,6 +122,7 @@ class HeartService : LifecycleService() {
 
     private fun begin() {
         started = true
+        burnt = 0
         begun = SystemClock.elapsedRealtime()
         ServiceCompat.startForeground(this, 1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH)
         current.value = WatchState(running = true)
@@ -160,11 +164,14 @@ class HeartService : LifecycleService() {
             return@runCatching
         }
         exercise.setUpdateCallback(callback)
-        val config = ExerciseConfig.builder(type).setDataTypes(setOf(DataType.HEART_RATE_BPM)).setIsAutoPauseAndResumeEnabled(false).setIsGpsEnabled(false)
         // A schermo spento i dati arriverebbero a blocchi: per l'allarme servono subito.
         val quick = all.supportedBatchingModeOverrides.filter { it == BatchingMode.HEART_RATE_5_SECONDS }.toSet()
-        if (quick.isNotEmpty()) config.setBatchingModeOverrides(quick)
-        exercise.startExerciseAsync(config.build()).await()
+        fun config(types: Set<DataType<*, *>>) = ExerciseConfig.builder(type).setDataTypes(types).setIsAutoPauseAndResumeEnabled(false).setIsGpsEnabled(false)
+            .apply { if (quick.isNotEmpty()) setBatchingModeOverrides(quick) }.build()
+        val heart = setOf(DataType.HEART_RATE_BPM)
+        // Le calorie sono un di più: se per qualche motivo non si possono avere, il battito parte lo stesso.
+        runCatching { exercise.startExerciseAsync(config(heart + listOf(DataType.CALORIES_TOTAL).filter { it in can.supportedDataTypes })).await() }
+            .onFailure { Log.w(TAG, "Senza calorie", it); exercise.startExerciseAsync(config(heart)).await() }
         Unit
     }.onFailure(::fail)
 

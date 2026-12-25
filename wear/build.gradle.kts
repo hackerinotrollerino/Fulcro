@@ -74,6 +74,11 @@ dependencies {
     implementation("androidx.wear.compose:compose-foundation:1.7.2")
     implementation("androidx.wear:wear:1.4.0")
     implementation("androidx.wear:wear-ongoing:1.1.1")
+    // Il riquadro da scorrere e il dato sul quadrante.
+    implementation("androidx.wear.tiles:tiles:1.6.2")
+    implementation("androidx.wear.protolayout:protolayout:1.4.2")
+    implementation("androidx.wear.protolayout:protolayout-material3:1.4.2")
+    implementation("androidx.wear.watchface:watchface-complications-data-source-ktx:1.3.0")
     implementation("androidx.health:health-services-client:1.1.0")
     implementation("androidx.concurrent:concurrent-futures-ktx:1.3.0")
     implementation("androidx.core:core-ktx:1.19.1")

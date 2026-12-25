@@ -1,0 +1,319 @@
+package io.github.hackerinotrollerino.fulcro.wear
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.AlarmManager
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.os.BatteryManager
+import android.util.Log
+import android.widget.Toast
+import androidx.core.app.NotificationChannelCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.edit
+import androidx.wear.tiles.TileService
+import androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester
+import com.google.android.gms.wearable.DataClient
+import com.google.android.gms.wearable.DataEvent
+import com.google.android.gms.wearable.DataEventBuffer
+import com.google.android.gms.wearable.PutDataRequest
+import com.google.android.gms.wearable.Wearable
+import com.google.android.gms.wearable.WearableListenerService
+import io.github.hackerinotrollerino.fulcro.core.Drink
+import io.github.hackerinotrollerino.fulcro.core.Water
+import io.github.hackerinotrollerino.fulcro.core.WaterCall
+import io.github.hackerinotrollerino.fulcro.core.WaterPlan
+import io.github.hackerinotrollerino.fulcro.core.Wire
+import io.github.hackerinotrollerino.fulcro.updates.Updater
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+
+/**
+ * L'acqua al polso. Il telefono manda la giornata ([WaterPlan]) e da lì l'orologio fa da solo: suona, segna e aggiorna riquadro e quadrante
+ * anche se il telefono è lontano. Quello che si segna qui resta in [mine] finché il telefono non lo rimanda dentro la sua giornata.
+ */
+@SuppressLint("StaticFieldLeak") // È l'applicazione, che vive quanto il processo.
+object WaterWatch {
+    private const val TAG = "Acqua"
+    private const val CHANNEL = "acqua"
+    private const val ID = 9
+    internal const val RING = "fulcro.ACQUA"
+    internal const val LATER = "fulcro.ACQUA_DOPO"
+    private const val MINUTE = 60_000L
+    /** Quando non è il momento si riprova dopo: durante una sessione, nel sonno, con l'orologio in carica. */
+    private const val BUSY = 10 * MINUTE
+    private const val ASLEEP = 30 * MINUTE
+    private const val CHARGING = 15 * MINUTE
+
+    private lateinit var app: Context
+    private lateinit var prefs: SharedPreferences
+    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val current = MutableStateFlow<WaterPlan?>(null)
+    /** La giornata come la vede il polso; null finché dal telefono non è arrivato niente. */
+    val plan: StateFlow<WaterPlan?> = current
+
+    /** L'ultima giornata ricevuta, senza quello segnato qui. */
+    private var received: WaterPlan? = null
+    private var mine: List<Drink> = emptyList()
+    private var announced: Boolean? = null
+    /** Quante giornate sono arrivate: una rilettura partita prima dell'ultima non deve rimettere quella vecchia. */
+    private var arrivals = 0
+    /** Prima di quest'ora non è il momento: si dorme, ci si allena o l'orologio è in carica. Una notizia nuova lo azzera. */
+    private var hold = 0L
+    /** L'ultimo avviso è caduto con l'orologio in carica: sul comodino non se ne accorge nessuno, e tocca al telefono. */
+    private var docked = false
+
+    /** L'ultimo avviso dato, e l'ora a cui è stato rimandato. */
+    private var ring: Long
+        get() = prefs.getLong("avviso", 0)
+        set(value) = prefs.edit { putLong("avviso", value) }
+    private var later: Long
+        get() = prefs.getLong("dopo", 0)
+        set(value) = prefs.edit { putLong("dopo", value) }
+
+    private fun now() = System.currentTimeMillis()
+
+    /** All'avvio del processo, prima di tutto il resto. */
+    fun open(context: Context) {
+        app = context.applicationContext
+        prefs = app.getSharedPreferences("acqua", Context.MODE_PRIVATE)
+        received = prefs.getString("giornata", null)?.let { Wire.decodeWater(it.encodeToByteArray()) }
+        mine = prefs.getString("bevute", null).orEmpty().split(';').mapNotNull { one ->
+            val (at, ml) = one.split(',').takeIf { it.size == 2 } ?: return@mapNotNull null
+            Drink(at.toLongOrNull() ?: return@mapNotNull null, ml.toIntOrNull() ?: return@mapNotNull null)
+        }
+        Body.open(app)
+        merge()
+    }
+
+    private fun merge() { current.value = received?.let(::today)?.plus(mine)?.seen(Body.move.value) }
+
+    /** Al mattino, finché il telefono non si fa vivo, la giornata di ieri diventa quella di oggi: obiettivo normale e allenamenti azzerati. */
+    private fun today(p: WaterPlan): WaterPlan = LocalDate.now().let { if (p.day < it) p.copy(day = it, goal = p.base, sweatAt = null, sweat = 0) else p }
+
+    /** Una giornata nuova dal telefono. Quello che ha già dentro smette di essere solo nostro: se di là si toglie, sparisce anche qui. */
+    @Synchronized fun receive(bytes: ByteArray) {
+        val fresh = Wire.decodeWater(bytes)
+        if (fresh == null) { Log.w(TAG, "Giornata non leggibile"); return }
+        val known = fresh.drinks.map { it.at }.toSet()
+        arrivals++
+        hold = 0
+        received = fresh
+        keep(mine.filter { it.at !in known })
+    }
+
+    /** Segna una bevuta: vale subito qui, e parte per il telefono appena si può. */
+    @Synchronized fun drink(ml: Int, at: Long = now()) {
+        val drink = Drink(at, ml)
+        keep(mine + drink)
+        scope.launch { send(drink) }
+    }
+
+    private fun keep(drinks: List<Drink>) {
+        val midnight = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        mine = drinks.filter { it.at >= midnight }.distinctBy { it.at }
+        prefs.edit {
+            putString("giornata", received?.let { Wire.encode(it).decodeToString() })
+            putString("bevute", mine.joinToString(";") { "${it.at},${it.ml}" })
+        }
+        settle()
+    }
+
+    /** Il corpo ha detto qualcosa che sposta gli avvisi: il risveglio, il sonno, la fine di un allenamento. */
+    @Synchronized internal fun moved(changed: Boolean = false) {
+        if (changed) hold = 0
+        settle()
+    }
+
+    /** Rimette in pari tutto quello che dipende dalla giornata: sveglia, notifica, riquadro e quadrante. */
+    private fun settle() {
+        merge()
+        val p = current.value
+        val today = LocalDate.now()
+        // Se intanto si è bevuto, o l'obiettivo è raggiunto, l'avviso non serve più.
+        if (p == null || !p.on || p.drunk(today) >= p.goal(today) || (p.drinks.lastOrNull()?.at ?: 0) >= ring) clear()
+        schedule()
+        announce()
+        TileService.getUpdater(app).requestUpdate(WaterTile::class.java)
+        ComplicationDataSourceUpdateRequester.create(app, ComponentName(app, WaterComplication::class.java)).requestUpdateAll()
+    }
+
+    // ---- Fra orologio e telefono
+
+    private val data: DataClient get() = Wearable.getDataClient(app)
+
+    private suspend fun send(drink: Drink) = put(Wire.path(drink), Wire.encode(drink), true)
+
+    internal suspend fun put(path: String, bytes: ByteArray, urgent: Boolean): Boolean = runCatching {
+        data.putDataItem(PutDataRequest.create(path).setData(bytes).apply { if (urgent) setUrgent() }).await()
+    }.onFailure { Log.i(TAG, "Da rimandare: ${it.message}") }.isSuccess
+
+    /** Rilegge la giornata lasciata dal telefono: può essere arrivata ad app spenta, o prima che sapesse leggerla. Poi rimanda quello che di là manca. */
+    suspend fun refresh() {
+        runCatching {
+            val before = arrivals
+            val items = data.dataItems.await()
+            val found = try { items.filter { it.uri.path == Wire.ACQUA }.mapNotNull { it.data } } finally { items.release() }
+            synchronized(this) { if (arrivals == before) found.forEach(::receive) }
+        }.onFailure { Log.i(TAG, "Giornata non raggiungibile: ${it.message}") }
+        mine.forEach { send(it) }
+        Body.register()
+        moved()
+    }
+
+    /** Dice al telefono se può contare su questo polso: se sì, lui sta zitto. */
+    fun announce() {
+        val able = allowed() && current.value?.on == true && !docked
+        if (announced == able) return
+        announced = able
+        scope.launch {
+            // Dichiararla due volte dà errore: vuol dire che c'era già.
+            runCatching { Wearable.getCapabilityClient(app).run { if (able) addLocalCapability(Wire.CAPACITA_ACQUA) else removeLocalCapability(Wire.CAPACITA_ACQUA) }.await() }
+                .onFailure { Log.i(TAG, "Capacità invariata: ${it.message}") }
+        }
+    }
+
+    /** Vero se gli avvisi arrivano davvero. */
+    fun allowed(): Boolean {
+        val manager = NotificationManagerCompat.from(app)
+        return manager.areNotificationsEnabled() && manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
+    /** Vero una volta sola: i permessi si chiedono senza insistere. */
+    fun firstAsk(): Boolean = !prefs.getBoolean("chiesto", false).also { prefs.edit { putBoolean("chiesto", true) } }
+
+    private fun charging() = app.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+
+    // ---- Avvisi
+
+    /** Quando arriva il prossimo avviso; null se oggi non ce ne sono più. */
+    fun upcoming(): Long? = current.value?.next(now(), ring, later)?.takeIf { it < LocalDate.now().plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() }
+
+    /** Prepara la prossima sveglia, al posto di quella di prima. */
+    @Synchronized fun schedule() {
+        // L'ora è stata portata indietro: un avviso dato nel futuro bloccherebbe tutti quelli di prima.
+        if (ring > now()) { ring = 0; later = 0 }
+        if (hold > now() + ASLEEP) hold = 0
+        val at = listOfNotNull(current.value?.wake(now(), ring, later)?.coerceAtLeast(hold), Body.confirmAt).minOrNull()
+        app.getSystemService(AlarmManager::class.java).run {
+            if (at == null) cancel(alarm())
+            else if (canScheduleExactAlarms()) setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm()) else setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm())
+        }
+    }
+
+    private fun alarm() = PendingIntent.getBroadcast(app, 0, Intent(app, WaterReceiver::class.java).setAction(RING), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+
+    /** È suonata la sveglia: se avvisare davvero si decide adesso, con i dati di adesso. [force]: solo nelle prove. */
+    @Synchronized internal fun fire(force: Boolean = false) {
+        Body.confirm()
+        merge()
+        // Con "Segna da solo" il silenzio è una risposta: si segna all'ora dell'avviso.
+        current.value?.silent(now(), ring, later)?.let { drink(it.ml, it.at) }
+        val p = current.value ?: return
+        val now = now()
+        if (force || p.due(now, ring, later)) {
+            docked = charging() && !force
+            announce()
+            val wait = if (force) 0 else if (Updater.busy) BUSY else if (Body.asleep) ASLEEP else if (docked) CHARGING else 0
+            if (wait > 0) {
+                Log.i(TAG, "Rimandato di ${wait / MINUTE} minuti")
+                hold = now + wait
+                return schedule()
+            }
+            val missed = ring.takeIf { p.missed(now, ring, later) }
+            ring = now
+            show(p, p.call(now), missed, p.next(now, now))
+        }
+        schedule()
+    }
+
+    /** "Più tardi": fra mezz'ora. */
+    @Synchronized internal fun postpone() {
+        clear()
+        later = now() + WaterPlan.LATER
+        schedule()
+        Toast.makeText(app, "Te lo ricordo fra mezz'ora", Toast.LENGTH_SHORT).show()
+    }
+
+    fun clear() = NotificationManagerCompat.from(app).cancel(ID)
+
+    /** [missed]: l'ora dell'avviso di prima, se è rimasto senza risposta. */
+    @SuppressLint("MissingPermission")
+    private fun show(p: WaterPlan, call: WaterCall, missed: Long?, next: Long?) {
+        channel()
+        if (app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        fun sip(code: Int, before: Long) = PendingIntent.getActivity(app, code, SipActivity.intent(app, call.ml, before), flags)
+        val dopo = PendingIntent.getBroadcast(app, 2, Intent(app, WaterReceiver::class.java).setAction(LATER), flags)
+        val open = PendingIntent.getActivity(app, 3, Intent(app, WatchActivity::class.java), flags)
+        val text = if (p.auto) "${call.text} Se bevi non serve toccare niente." else call.text
+        val b = NotificationCompat.Builder(app, CHANNEL).setSmallIcon(R.drawable.ic_acqua).setColor(app.getColor(android.R.color.system_accent1_300))
+            .setContentTitle(call.title).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setCategory(NotificationCompat.CATEGORY_REMINDER).setPriority(NotificationCompat.PRIORITY_HIGH).setAutoCancel(true).setContentIntent(open)
+            .addAction(R.drawable.ic_acqua, "Bevuto, ${Water.amount(call.ml)}", sip(1, 0))
+            // Quando arriva il prossimo, questo non deve essere ancora lì.
+            .setTimeoutAfter(((next ?: (now() + 180 * MINUTE)) - now()).coerceAtLeast(MINUTE))
+        if (missed != null) b.addAction(R.drawable.ic_acqua, "Anche prima", sip(5, missed))
+        NotificationManagerCompat.from(app).notify(ID, b.addAction(R.drawable.ic_dopo, "Più tardi", dopo).build())
+        Log.i(TAG, "Avviso ${call.moment}")
+    }
+
+    /** Il canale nasce subito, così si trova nelle impostazioni anche prima del primo avviso. */
+    fun channel() = NotificationManagerCompat.from(app).createNotificationChannel(NotificationChannelCompat.Builder(CHANNEL, NotificationManagerCompat.IMPORTANCE_HIGH)
+        .setName("Quando bere").setDescription("Un tocco al polso quando è ora di bere").setVibrationEnabled(true).setVibrationPattern(longArrayOf(0, 160, 110, 160, 110, 260)).build())
+
+    // ---- Riquadro
+
+    /** Il tasto del riquadro. Ogni disegno ha il suo nome: se Android rimanda due volte lo stesso tocco, si beve una volta sola. */
+    @Synchronized internal fun tapped(id: String, ml: Int) {
+        if (prefs.getString("tocco", null) == id) return
+        prefs.edit { putString("tocco", id) }
+        drink(ml)
+    }
+
+    /** Solo nella versione di prova: una giornata finta, da adb, che passa dalla stessa strada di quella vera. */
+    internal fun simulate(json: String?, force: Boolean) = scope.launch {
+        json?.encodeToByteArray()?.let { if (!put(Wire.ACQUA, it, true)) receive(it) }
+        // Il tempo di tornare al quadrante, dove arrivano gli avvisi veri.
+        if (force) { delay(5_000); fire(true) }
+    }
+
+    internal fun launch(done: () -> Unit) = scope.launch { try { refresh() } finally { done() } }
+}
+
+/** Suona all'ora giusta. Riceve anche riavvio, aggiornamento e cambio d'ora, che cancellano o spostano la sveglia. */
+class WaterReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        when (intent.action) {
+            WaterWatch.RING -> WaterWatch.fire()
+            WaterWatch.LATER -> WaterWatch.postpone()
+            else -> {
+                WaterWatch.schedule()
+                WaterWatch.launch(goAsync()::finish)
+            }
+        }
+    }
+}
+
+/** Android la sveglia quando dal telefono arriva una giornata nuova, anche ad app chiusa. */
+class WaterLink : WearableListenerService() {
+    override fun onDataChanged(events: DataEventBuffer) {
+        events.filter { it.type == DataEvent.TYPE_CHANGED && it.dataItem.uri.path == Wire.ACQUA }.mapNotNull { it.dataItem.data }.forEach(WaterWatch::receive)
+    }
+}

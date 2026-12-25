@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-feature android:name="android.hardware.type.watch" />
 
@@ -11,6 +12,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Quando bere: la sveglia deve suonare all'ora giusta anche a orologio fermo, e tornare dopo un riavvio. -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <queries>
         <package android:name="com.google.android.wearable.healthservices" />
@@ -61,5 +65,77 @@
             android:name=".HeartService"
             android:exported="false"
             android:foregroundServiceType="health" />
+
+        <!-- La conferma di una bevuta segnata dalla notifica: si chiude da sola e non resta fra le app recenti. -->
+        <activity
+            android:name=".SipActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity="" />
+
+        <receiver
+            android:name=".WaterReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- La giornata dell'acqua dal telefono. La apre solo Play Services, che la libreria controlla. -->
+        <service
+            android:name=".WaterLink"
+            android:exported="true"
+            tools:ignore="ExportedService">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+                <data
+                    android:host="*"
+                    android:path="/fulcro/acqua"
+                    android:scheme="wear" />
+            </intent-filter>
+        </service>
+
+        <!-- Passi, calorie e sonno: il permesso lascia entrare solo Health Services. -->
+        <service
+            android:name=".BodyService"
+            android:exported="true"
+            android:permission="com.google.android.wearable.healthservices.permission.PASSIVE_DATA_BINDING" />
+
+        <service
+            android:name=".WaterTile"
+            android:exported="true"
+            android:icon="@drawable/ic_acqua"
+            android:label="@string/acqua"
+            android:description="@string/acqua_riquadro"
+            android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+            <intent-filter>
+                <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
+            </intent-filter>
+            <meta-data
+                android:name="androidx.wear.tiles.PREVIEW"
+                android:resource="@drawable/anteprima_acqua" />
+        </service>
+
+        <service
+            android:name=".WaterComplication"
+            android:exported="true"
+            android:icon="@drawable/ic_acqua"
+            android:label="@string/acqua"
+            android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER">
+            <intent-filter>
+                <action android:name="android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST" />
+            </intent-filter>
+            <meta-data
+                android:name="android.support.wearable.complications.SUPPORTED_TYPES"
+                android:value="RANGED_VALUE,SHORT_TEXT" />
+            <!-- Si aggiorna quando cambia; ogni ora comunque, per ripartire da zero a mezzanotte. -->
+            <meta-data
+                android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS"
+                android:value="3600" />
+        </service>
     </application>
 </manifest>
