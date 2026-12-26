@@ -21,6 +21,8 @@ object Wire {
     private const val DA_SOLA = "$BEVUTO/auto"
     /** Dall'orologio: l'ultimo avviso dato al polso e quando è stato rimandato. Quello del telefono viaggia dentro la giornata. */
     const val AVVISO = "/fulcro/avviso"
+    /** Dall'orologio: la quantità scelta per il tasto principale, con l'ora della scelta in fondo al percorso. Il telefono la salva e la toglie. */
+    const val BICCHIERE = "/fulcro/bicchiere"
     /** Dall'orologio: passi, calorie e risveglio di oggi. */
     const val GIORNATA = "/fulcro/giornata"
     /** Dall'orologio, durante la sessione: le calorie bruciate finora. */
@@ -56,6 +58,12 @@ object Wire {
     fun decodeDrink(path: String?, bytes: ByteArray?): Drink? {
         val at = path?.takeIf { it.startsWith("$BEVUTO/") }?.substringAfterLast('/')?.toLongOrNull() ?: return null
         return Drink(at, bytes?.decodeToString()?.toIntOrNull()?.takeIf { it in 1..3000 } ?: return null, path.startsWith("$DA_SOLA/"))
+    }
+    fun path(glass: Glass) = "$BICCHIERE/${glass.at}"
+    fun encode(glass: Glass): ByteArray = glass.ml.toString().encodeToByteArray()
+    fun decodeGlass(path: String?, bytes: ByteArray?): Glass? {
+        val at = path?.takeIf { it.startsWith("$BICCHIERE/") }?.substringAfterLast('/')?.toLongOrNull()?.takeIf { it > 0 } ?: return null
+        return Glass(bytes?.decodeToString()?.toIntOrNull()?.takeIf { it in WaterSettings.GLASS } ?: return null, at)
     }
     fun encode(ring: Ring): ByteArray = json.encodeToString(Ring.serializer(), ring).encodeToByteArray()
     fun decodeRing(bytes: ByteArray): Ring? = runCatching { json.decodeFromString(Ring.serializer(), bytes.decodeToString()) }.getOrNull()?.takeIf { it.at > 0 }

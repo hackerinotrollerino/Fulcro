@@ -339,6 +339,70 @@ class WaterTest {
         assertEquals(mine, Wire.decodeDrink(Wire.path(mine), Wire.encode(mine))); assertNull(Wire.decodeDrink("/fulcro/altro/1", Wire.encode(mine))); assertNull(Wire.decodeDrink(Wire.path(mine), "9999999".encodeToByteArray()))
     }
 
+    // Una giornata che resta sul filo finché non la si legge, come fa davvero; le due ore interne possono essere diverse.
+    private inner class Duo(var phone: AppData = man) {
+        var received = plan(phone)
+        var mine: Glass? = null
+        val wrist get() = received.plus(mine)
+        fun choose(ml: Int, now: Long) { mine = wrist.choose(ml, now) ?: mine }
+        /** Dal polso al telefono. */
+        fun up() { mine?.let { phone = phone.receive(Wire.decodeGlass(Wire.path(it), Wire.encode(it))!!) } }
+        /** Dal telefono al polso: [plan] può essere una giornata mandata prima. */
+        fun down(plan: WaterPlan = plan(phone)) { received = Wire.decodeWater(Wire.encode(plan))!!; mine = received.lacks(mine) }
+        fun same(ml: Int) { up(); down(); assertEquals(ml, phone.water.glass); assertEquals(ml, wrist.glass); assertNull("arrivato, non è più solo del polso", mine) }
+    }
+
+    @Test fun `il bicchiere scelto al polso vale subito, e una giornata vecchia non lo cancella`() = Duo().run {
+        val old = plan(phone)
+        choose(330, at(10))
+        assertEquals(330, wrist.glass); assertEquals(330, wrist.call(at(11), rome).ml)
+        down(old); assertEquals("mandata prima della scelta", 330, wrist.glass)
+        assertEquals("anche domani, senza telefono", 330, wrist.rolled(day.plusDays(1)).glass)
+        same(330)
+        choose(330, at(12)); assertNull("riscegliere la stessa non è una scelta", mine)
+    }
+
+    @Test fun `vince il bicchiere scelto per ultimo`() {
+        Duo().run { choose(330, at(10)); up(); phone = phone.copy(water = phone.water.choose(500, at(11))); same(500) }
+        Duo().run { choose(330, at(10)); phone = phone.copy(water = phone.water.choose(500, at(11))); assertEquals(330, wrist.glass); same(500) }
+        Duo().run { phone = phone.copy(water = phone.water.choose(500, at(10))); choose(330, at(11)); same(330) }
+        Duo().run { choose(330, at(10)); val late = mine!!; choose(400, at(10, 1)); same(400); assertEquals("il primo arriva in ritardo", phone, phone.receive(late)) }
+        Duo().run { choose(330, at(10)); choose(250, at(10, 1)); assertEquals("tornare indietro è una scelta", 250, wrist.glass); same(250) }
+    }
+
+    @Test fun `con gli orologi interni diversi chi sa dell'altro lo supera comunque`() {
+        Duo().run { choose(330, at(13)); same(330); phone = phone.copy(water = phone.water.choose(500, at(10))); same(500); choose(200, at(9)); same(200) }
+        Duo().run { phone = phone.copy(water = phone.water.choose(500, at(13))); down(); choose(330, at(10)); same(330) }
+        // Scelte nello stesso istante, l'una all'insaputa dell'altra: tutti e due devono comunque finire sulla stessa.
+        Duo().run { choose(330, at(10)); phone = phone.copy(water = phone.water.choose(500, at(10))); same(500) }
+    }
+
+    @Test fun `il bicchiere regge con una versione vecchia dall'altra parte`() {
+        Duo().run {
+            choose(330, at(10))
+            // Un telefono vecchio non risponde, e la sua giornata non dice quando è stato scelto il bicchiere.
+            val old = Wire.encode(plan(man)).decodeToString(); assertFalse("glassAt" in old)
+            down(Wire.decodeWater(old.encodeToByteArray())!!); assertEquals(330, wrist.glass)
+        }
+        val fresh = plan(man.copy(water = man.water.choose(400, at(9))))
+        assertTrue("\"glass\":400" in Wire.encode(fresh).decodeToString())
+        assertEquals("i dati di prima tengono il loro bicchiere", 500, AppData.fromJson(man.copy(water = man.water.copy(glass = 500)).toJson().replace(",\"glassAt\":0", "")).water.glass)
+    }
+
+    @Test fun `un bicchiere impossibile non passa`() {
+        val g = Glass(330, at(10))
+        assertEquals(g, Wire.decodeGlass(Wire.path(g), Wire.encode(g)))
+        for (ml in listOf("49", "1001", "-250", "", "boh")) assertNull(ml, Wire.decodeGlass(Wire.path(g), ml.encodeToByteArray()))
+        for (path in listOf(null, Wire.BICCHIERE, "${Wire.BICCHIERE}/", "${Wire.BICCHIERE}/ieri", "${Wire.BICCHIERE}/-1", Wire.path(Drink(at(10), 330)))) assertNull(path, Wire.decodeGlass(path, Wire.encode(g)))
+        assertNull(Wire.decodeGlass(Wire.path(g), null)); assertNull("per un telefono vecchio non è una bevuta", Wire.decodeDrink(Wire.path(g), Wire.encode(g)))
+        assertEquals(man, man.receive(Glass(5000, at(10)))); assertEquals(man.water, man.water.choose(10, at(10))); assertNull(plan(man).choose(5000, at(10)))
+    }
+
+    @Test fun `le quantità proposte comprendono sempre quella attuale`() {
+        assertTrue(Water.glasses(250).containsAll(listOf(150, 200, 250, 300, 330, 400, 500, 750))); assertEquals(Water.glasses(250), Water.glasses(330))
+        assertEquals(Water.glasses(250).size + 1, Water.glasses(275).size); assertEquals(listOf(150, 275, 500), Water.glasses(275, listOf(150, 500)))
+    }
+
     @Test fun `segnare due volte la stessa bevuta non la raddoppia`() {
         val d = man.drink(at(9), 250, rome).drink(at(9), 250, rome).drink(at(8), 150, rome)
         assertEquals(listOf(150, 250), d.drinks.map { it.ml }); assertEquals(listOf(150), d.undrink(at(9)).drinks.map { it.ml })
