@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -51,6 +52,8 @@ import io.github.hackerinotrollerino.fulcro.ui.SessionScreen
 import io.github.hackerinotrollerino.fulcro.ui.TodayScreen
 import io.github.hackerinotrollerino.fulcro.ui.TrendsScreen
 import io.github.hackerinotrollerino.fulcro.ui.UprightOnly
+import io.github.hackerinotrollerino.fulcro.ui.WaterScreen
+import io.github.hackerinotrollerino.fulcro.ui.WaterSettingsScreen
 import io.github.hackerinotrollerino.fulcro.ui.arrive
 import io.github.hackerinotrollerino.fulcro.ui.n
 import io.github.hackerinotrollerino.fulcro.updates.Updater
@@ -61,12 +64,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 private enum class Tab(val label: String, val icon: ImageVector, val full: ImageVector) {
-    OGGI("Oggi", Segni.Oggi, Segni.OggiPieno), ESERCIZI("Esercizi", Segni.Manubrio, Segni.ManubrioPieno),
+    OGGI("Oggi", Segni.Oggi, Segni.OggiPieno), ACQUA("Acqua", Segni.Goccia, Segni.GocciaPiena), ESERCIZI("Esercizi", Segni.Manubrio, Segni.ManubrioPieno),
     ANDAMENTI("Andamenti", Segni.Andamenti, Segni.AndamentiPieno), PROFILO("Profilo", Segni.Persona, Segni.PersonaPiena),
 }
 
 /** La pagina della salute, aperta come una scheda. */
 private const val SALUTE = "salute"
+private const val AVVISI_ACQUA = "avvisi-acqua"
 
 class MainActivity : ComponentActivity() {
     private val stage = lazy(LazyThreadSafetyMode.NONE) { Stage(this) }
@@ -89,7 +93,10 @@ class MainActivity : ComponentActivity() {
     /** Il tasto "Inizia" di una notifica porta con sé i minuti. Vale solo dalla porta interna: un'altra app non può avviare una sessione. */
     private fun startFrom(intent: Intent) {
         // Riaprendo l'app dalle recenti torna lo stesso intento: la sessione non deve ripartire.
-        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0 || intent.component?.className != Nudges.ENTRANCE) return
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        if (intent.getBooleanExtra(ACQUA, false)) model.openWater = true
+        if (intent.component?.className != Nudges.ENTRANCE) return
+        if (intent.getBooleanExtra(BEVUTO, false)) { model.drink(model.data.water.glass); model.openWater = true }
         intent.getIntExtra(Nudges.MINUTES, 0).takeIf { it in 5..90 }?.let(model.workout::start)
     }
 
@@ -110,6 +117,13 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
         if (stage.isInitialized()) stage.value.release()
     }
+
+    companion object {
+        /** Apre la scheda dell'acqua. */
+        const val ACQUA = "acqua"
+        /** Dalla scorciatoia sull'icona: segna un bicchiere. */
+        private const val BEVUTO = "bevuto"
+    }
 }
 
 @Composable
@@ -129,12 +143,14 @@ private fun Root(model: AppModel) {
         // Rifacendolo, una prova saltata tiene il risultato di prima.
         if (result.isNotEmpty()) model.update { it.copy(test = it.test + result, testDate = model.today) }
     }
+    LaunchedEffect(model.openWater) { if (model.openWater) { open = emptyList(); tab = Tab.ACQUA; model.openWater = false } }
+    if (open.lastOrNull() == AVVISI_ACQUA) { BackHandler { open = open.dropLast(1) }; return WaterSettingsScreen(model) { open = open.dropLast(1) } }
     if (open.lastOrNull() == SALUTE) { BackHandler { open = open.dropLast(1) }; return HealthScreen(model.data, model.today) { open = open.dropLast(1) } }
     BackHandler(open.isNotEmpty() || tab != Tab.OGGI) { if (open.isNotEmpty()) open = open.dropLast(1) else tab = Tab.OGGI }
     open.lastOrNull()?.let(Catalog::find)?.let { e -> return places.SaveableStateProvider("scheda${open.size}${e.id}") { ExerciseDetail(e, model, { open = open + it.id }) { open = open.dropLast(1) } } }
     UprightOnly()
     Scaffold(bottomBar = {
-        // Quattro etichette in fila: oltre un certo ingrandimento andrebbero a capo.
+        // Cinque etichette in fila: oltre un certo ingrandimento andrebbero a capo.
         val density = LocalDensity.current
         CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.15f))) {
             ShortNavigationBar { for (t in Tab.entries) ShortNavigationBarItem(tab == t, { tab = t }, { Icon(if (tab == t) t.full else t.icon, null) }, { Text(t.label, maxLines = 1) }) }
@@ -145,7 +161,8 @@ private fun Root(model: AppModel) {
             places.SaveableStateProvider(tab) {
                 Box(Modifier.arrive(tab)) {
                     when (tab) {
-                        Tab.OGGI -> TodayScreen(model, padding, start, { open = listOf(SALUTE) }) { testing = true }
+                        Tab.OGGI -> TodayScreen(model, padding, start, { open = listOf(SALUTE) }, { tab = Tab.ACQUA }) { testing = true }
+                        Tab.ACQUA -> WaterScreen(model, padding) { open = listOf(AVVISI_ACQUA) }
                         Tab.ESERCIZI -> ExerciseList(padding, start)
                         Tab.ANDAMENTI -> TrendsScreen(model, padding, start)
                         Tab.PROFILO -> ProfileScreen(model, padding) { testing = true }

@@ -1,0 +1,8 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="bevuto" android:icon="@drawable/ic_scorciatoia_acqua" android:shortcutShortLabel="@string/scorciatoia_bevuto" android:shortcutLongLabel="@string/scorciatoia_bevuto_lunga">
+        <!-- Passa dalla porta interna: un'altra app non può segnare niente. -->
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="io.github.hackerinotrollerino.fulcro" android:targetClass="io.github.hackerinotrollerino.fulcro.Inizia">
+            <extra android:name="bevuto" android:value="true" />
+        </intent>
+    </shortcut>
+</shortcuts>

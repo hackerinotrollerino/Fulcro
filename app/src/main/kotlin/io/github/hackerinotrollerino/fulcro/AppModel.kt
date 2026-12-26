@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.hackerinotrollerino.fulcro.avvisi.Nudges
+import io.github.hackerinotrollerino.fulcro.avvisi.WaterNudges
 import io.github.hackerinotrollerino.fulcro.core.AppData
 import io.github.hackerinotrollerino.fulcro.core.BackupException
 import io.github.hackerinotrollerino.fulcro.core.Feel
@@ -17,15 +18,22 @@ import io.github.hackerinotrollerino.fulcro.core.Plan
 import io.github.hackerinotrollerino.fulcro.core.Reading
 import io.github.hackerinotrollerino.fulcro.core.SessionRecord
 import io.github.hackerinotrollerino.fulcro.core.SessionRunner
+import io.github.hackerinotrollerino.fulcro.core.Shade
 import io.github.hackerinotrollerino.fulcro.core.Symptom
 import io.github.hackerinotrollerino.fulcro.core.SymptomRecord
+import io.github.hackerinotrollerino.fulcro.core.Water
+import io.github.hackerinotrollerino.fulcro.core.WaterSettings
+import io.github.hackerinotrollerino.fulcro.core.drink
+import io.github.hackerinotrollerino.fulcro.core.undrink
 import io.github.hackerinotrollerino.fulcro.dati.Copies
+import io.github.hackerinotrollerino.fulcro.dati.Health
 import io.github.hackerinotrollerino.fulcro.dati.Local
 import io.github.hackerinotrollerino.fulcro.updates.UpdateState
 import io.github.hackerinotrollerino.fulcro.updates.Updater
 import java.io.File
 import java.io.IOException
 import java.time.LocalDate
+import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -80,6 +88,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         fulcro.sendSessions()
         viewModelScope.launch { syncHealth() }
         viewModelScope.launch { fulcro.link.find() }
+        viewModelScope.launch { fulcro.water.collect(); fulcro.water.look(); fulcro.water.lookBeside() }
+        // A mezzanotte la giornata cambia anche se non cambia nessun dato.
+        WaterNudges.changed(getApplication(), data)
         viewModelScope.launch { copies = withContext(Dispatchers.IO) { copyState() } }
         viewModelScope.launch { if (Updater.state.value !is UpdateState.Ready) Updater.prepare(getApplication()) }
     }
@@ -92,8 +103,37 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             val fresh = withContext(Dispatchers.IO) { fulcro.health.read(today) }
             val days = (data.health.associateBy { it.date } + fresh.associateBy { it.date }).values.sortedBy { it.date }
             if (days != data.health) update { it.copy(health = days) }
+            val (kilos, activities, move) = withContext(Dispatchers.IO) { Triple(fulcro.health.weight(), fulcro.health.activities(today), fulcro.health.move(today)) }
+            val old = data
+            val moved = move?.let { m -> old.moves[m.date]?.merge(m) ?: m }
+            // Gli allenamenti più vecchi della settimana appena letta restano com'erano.
+            val first = today.minusDays(6).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            val all = if (Health.READ_EXERCISE in healthGranted) old.activities.filter { it.start < first } + activities else old.activities
+            val new = old.copy(kilos = kilos ?: old.kilos, activities = all, moves = if (moved == null) old.moves else old.moves + (moved.date to moved))
+            if (new != old) update { new }
+            fulcro.sendWater()
         }.onFailure { Log.w(TAG, "Lettura salute non riuscita", it) }
     }
+
+    // ---- Acqua
+    /** Chi avvisa quando è ora di bere. */
+    val guard get() = fulcro.water.guard
+    /** Falso se l'orologio c'è ma il widget dell'acqua non è ancora accanto al quadrante. */
+    val beside get() = fulcro.water.beside
+    /** La scheda da aprire, chiesta da una notifica o dal widget. */
+    var openWater by mutableStateOf(false)
+    /** [hoursAgo]: per quello che ci si era dimenticati di segnare. */
+    fun drink(ml: Int, hoursAgo: Int = 0) {
+        update { it.drink(System.currentTimeMillis() - hoursAgo * 3_600_000L, ml) }
+        fulcro.sendWater()
+    }
+    fun undrink(at: Long) {
+        update { it.undrink(at) }
+        viewModelScope.launch { runCatching { withContext(Dispatchers.IO) { if (healthAvailable) fulcro.health.eraseWater(at) } }.onFailure { Log.w(TAG, "Bevuta non tolta da Connessione Salute", it) } }
+    }
+    fun water(change: (WaterSettings) -> WaterSettings) = update { it.copy(water = change(it.water)) }
+    fun shade(shade: Shade) = update { it.copy(shades = it.shades + (today to shade)) }
+    fun hot(on: Boolean) = update { it.copy(hot = if (on) it.hot + today else it.hot - today) }
 
     // ---- Sessione
     val runner get() = workout.runner
@@ -101,6 +141,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val now get() = workout.now
     val pending get() = workout.pending
     var askSymptom by workout::askSymptom
+    val sip get() = workout.sip
+    fun sipped() { workout.sipped(); drink(Water.SIP) }
+    val kcal get() = workout.kcal
     fun start(plan: Plan.Session) = workout.start(plan)
     fun close() = workout.close()
     fun rate(feel: Feel) = workout.rate(feel)

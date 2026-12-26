@@ -71,7 +71,7 @@ private const val COPERTINA = "copertina"
 private const val AVVISI = "avvisi"
 
 @Composable
-fun TodayScreen(model: AppModel, padding: PaddingValues, onOpen: (Exercise) -> Unit, onHealth: () -> Unit, onTest: () -> Unit) {
+fun TodayScreen(model: AppModel, padding: PaddingValues, onOpen: (Exercise) -> Unit, onHealth: () -> Unit, onWater: () -> Unit, onTest: () -> Unit) {
     val d = model.data
     val today = model.today
     val plan = remember(d, today) { d.plan(today) }
@@ -83,6 +83,7 @@ fun TodayScreen(model: AppModel, padding: PaddingValues, onOpen: (Exercise) -> U
     Box(Modifier.fillMaxSize()) {
         Page("Oggi", padding, today.format(dayFormat).replaceFirstChar(Char::uppercase), list, bottom = 112.dp) {
             item("settimana") { HealthCard(d, today, onHealth) }
+            item("acqua") { WaterCard(model, onWater) }
             if (model.saveFailed) item("salvataggio") { Trouble("Non riesco a salvare", "Forse lo spazio sul telefono è finito. Finché non riesce, chiudendo l'app perdi le ultime modifiche.", "Riprova", model::retrySave) }
             model.broken.lastOrNull()?.takeIf { it.name !in d.hidden }?.let { file ->
                 item("illeggibile") { Trouble("Alcuni dati non si leggevano", "Quello che si leggeva è al suo posto. Il file di prima è da parte: lo trovi nel Profilo, in \"I tuoi dati\".", "Ho capito") { model.hide(file.name) } }

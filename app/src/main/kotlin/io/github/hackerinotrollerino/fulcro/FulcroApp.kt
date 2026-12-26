@@ -4,11 +4,13 @@ import android.app.Application
 import android.content.Context
 import android.util.Log
 import io.github.hackerinotrollerino.fulcro.avvisi.Nudges
+import io.github.hackerinotrollerino.fulcro.avvisi.WaterNudges
 import io.github.hackerinotrollerino.fulcro.core.Vitality
 import io.github.hackerinotrollerino.fulcro.dati.Diary
 import io.github.hackerinotrollerino.fulcro.dati.Health
 import io.github.hackerinotrollerino.fulcro.dati.Store
 import io.github.hackerinotrollerino.fulcro.orologio.WatchLink
+import io.github.hackerinotrollerino.fulcro.orologio.WaterLink
 import io.github.hackerinotrollerino.fulcro.sessione.PhoneClock
 import io.github.hackerinotrollerino.fulcro.sessione.PhoneSide
 import io.github.hackerinotrollerino.fulcro.sessione.Workout
@@ -26,20 +28,36 @@ import kotlinx.coroutines.withContext
 class FulcroApp : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val diary by lazy {
-        Diary(Store(filesDir)) { old, new -> if (new.reminders != old.reminders || new.sessions !== old.sessions) Nudges.schedule(this, new) }
+        Diary(Store(filesDir)) { old, new ->
+            if (new.reminders != old.reminders || new.sessions !== old.sessions) Nudges.schedule(this, new)
+            WaterNudges.changed(this, new)
+        }
     }
     val health by lazy { Health(this) }
-    val link: WatchLink by lazy { WatchLink(this, { workout.beats(it) }, { workout.command(it) }, { workout.greet() }) }
+    val link: WatchLink by lazy { WatchLink(this, { workout.beats(it) }, { workout.command(it) }, { workout.burnt(it) }, { workout.greet() }) }
+    val water by lazy { WaterLink(this) }
     val workout: Workout by lazy { Workout(diary, PhoneSide(this), PhoneClock(), scope) }
 
     override fun onCreate() {
         super.onCreate()
         Updater.schedule(this)
         // Il file si legge e la salute si calcola mentre la schermata si prepara: quando serve, il risultato c'è già.
-        thread(name = "diario") { runCatching { Vitality.of(diary.data, LocalDate.now()).gain }.onFailure { Log.e("Fulcro", "Lettura dei dati non riuscita", it) } }
+        thread(name = "diario") {
+            runCatching { Vitality.of(diary.data, LocalDate.now()).gain }.onFailure { Log.e("Fulcro", "Lettura dei dati non riuscita", it) }
+            // Dopo un aggiornamento o un riavvio l'orologio aspetta la giornata di oggi.
+            runCatching { WaterNudges.changed(this, diary.data) }.onFailure { Log.e("Fulcro", "Acqua non aggiornata", it) }
+        }
     }
 
     private var sending: Job? = null
+
+    /** Scrive in Connessione Salute quello che hai bevuto oggi e ieri: riscriverlo non fa doppioni. */
+    fun sendWater() {
+        if (!health.available) return
+        val since = System.currentTimeMillis() - 48 * 3_600_000L
+        val drinks = diary.data.drinks.takeLastWhile { it.at > since }
+        scope.launch { runCatching { withContext(Dispatchers.IO) { health.writeWater(drinks) } }.onFailure { Log.w("Fulcro", "Acqua non scritta in Connessione Salute", it) } }
+    }
 
     /** Scrive in Connessione Salute le sessioni che ancora mancano. Se non riesce ci riprova alla prossima apertura. */
     fun sendSessions() {

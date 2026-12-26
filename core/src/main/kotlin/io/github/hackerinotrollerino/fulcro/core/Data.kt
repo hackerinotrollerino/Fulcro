@@ -43,6 +43,8 @@ data class SessionRecord(
     val away: Long = 0,
     /** Ancora da scrivere in Connessione Salute. */
     val unsent: Boolean = false,
+    /** Le calorie bruciate durante la sessione, misurate dall'orologio. */
+    val kcal: Int? = null,
 ) {
     val minutes get() = ((endedAt - startedAt - away).coerceAtLeast(0) / 60_000).toInt()
 
@@ -89,6 +91,20 @@ data class AppData(
     /** Esercizi che l'utente non vuole più vedere. */
     val avoided: Set<String> = emptySet(),
     val swaps: Swaps? = null,
+    val water: WaterSettings = WaterSettings(),
+    /** Quello che hai bevuto, dal più vecchio. */
+    val drinks: List<Drink> = emptyList(),
+    /** L'obiettivo di base dei giorni passati, com'era allora. */
+    val bases: Map<LocalDate, Int> = emptyMap(),
+    val shades: Map<LocalDate, Shade> = emptyMap(),
+    /** Le giornate calde, segnate a mano. */
+    val hot: Set<LocalDate> = emptySet(),
+    /** Gli allenamenti fatti con altre app, da Connessione Salute. */
+    val activities: List<Activity> = emptyList(),
+    /** Passi, calorie e risveglio, giorno per giorno. */
+    val moves: Map<LocalDate, Move> = emptyMap(),
+    /** Il peso letto da Connessione Salute: quello scritto a mano sta in [water] e vince. */
+    val kilos: Int? = null,
 ) {
     /** Mediana recente del battito a riposo: serve per leggere la fatica. */
     fun restingHr(today: LocalDate): Int? =
@@ -156,6 +172,12 @@ data class AppData(
         history = history.filter { it.target > 0 && it.done >= 0 && it.date.year >= FIRST_YEAR },
         sessions = sessions.filter { it.endedAt >= it.startedAt && it.date.year >= FIRST_YEAR },
         reminders = reminders.copy(minute = reminders.minute?.takeIf { it in 0 until 24 * 60 }),
+        water = water.clean(),
+        drinks = drinks.filter { it.ml in 1..3000 && it.at > 0 }.distinctBy { it.at }.sortedBy { it.at },
+        bases = bases.filterValues { it in WaterSettings.GOAL },
+        activities = activities.filter { it.end > it.start && it.end - it.start < 24 * 3_600_000L },
+        moves = moves.filterValues { (it.steps ?: 0) in 0..200_000 && (it.kcal ?: 0) in 0..20_000 },
+        kilos = kilos?.takeIf { it in WaterSettings.KILOS },
     )
 
     fun toJson(): String = json.encodeToString(serializer(), this)

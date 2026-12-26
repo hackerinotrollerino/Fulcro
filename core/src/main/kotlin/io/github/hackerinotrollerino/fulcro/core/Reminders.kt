@@ -106,6 +106,8 @@ object Reminders {
         val was = v.days.lastOrNull { it.date < monday }?.value ?: 0
         val trend = if (v.value > was) "La salute è salita da $was a ${v.value}." else if (v.value < was) "La salute è scesa da $was a ${v.value}: questa settimana la riprendi." else "La salute è a ${v.value}."
         val more = if (before in 1..<week.size) " Più della settimana prima." else ""
-        return Nudge(NudgeKind.RIEPILOGO, "La tua settimana: ${week.size} ${if (week.size == 1) "sessione" else "sessioni"}, $time", trend + more, 0, v.value)
+        val water = Water.days(d, today, 8).filter { it.date < today && it.ml > 0 }
+        val drunk = if (water.size < 3) "" else " Acqua: obiettivo raggiunto ${water.count { it.reached }} giorni su ${water.size}."
+        return Nudge(NudgeKind.RIEPILOGO, "La tua settimana: ${week.size} ${if (week.size == 1) "sessione" else "sessioni"}, $time", trend + more + drunk, 0, v.value)
     }
 }

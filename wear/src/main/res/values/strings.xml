@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Fulcro</string>
+    <string name="acqua">Acqua</string>
+    <string name="acqua_riquadro">Quanto hai bevuto oggi, e un tasto per segnare un bicchiere</string>
     <color name="petrolio">#1F5560</color>
 </resources>

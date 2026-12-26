@@ -44,6 +44,9 @@ class Diary(
         write { store.save(next) }
     }
 
+    /** Aspetta che quello scritto finora sia su disco. Falso se non ci è arrivato. */
+    suspend fun settled(): Boolean = writes.async { !failed }.await()
+
     fun retry() = data.let { d -> write { store.save(d) } }
 
     private fun write(job: () -> Unit) {

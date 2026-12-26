@@ -168,4 +168,33 @@ class WorkoutTest {
         w.pause(); assertEquals("Continua", ear.shown.last().action); assertNull(ear.shown.last().remainingMs)
         w.pause(); assertEquals("Inizia", ear.shown.last().action)
     }
+
+    @Test fun `le calorie dell'orologio finiscono nella sessione, anche se lui ricomincia da capo`() {
+        w.start(plan); assertNull(w.kcal)
+        w.burnt(20); w.burnt(45); assertEquals(45, w.kcal)
+        // L'orologio si è riavviato: riparte da zero, ma quello di prima resta.
+        w.burnt(3); assertEquals(48, w.kcal); w.burnt(10); assertEquals(55, w.kcal)
+        w.command(Command.AVANTI); w.go(20); w.command(Command.AVANTI)
+        val later = diary(); val back = workout(later); back.resume()
+        assertEquals("anche dopo un'interruzione", 55, back.kcal)
+        back.burnt(60); assertEquals("l'orologio non si era mai fermato", 60, back.kcal)
+        back.act { it.end() }
+        assertEquals(60, later.data.sessions.single().kcal)
+        back.burnt(90); assertEquals("a sessione finita non si aggiunge altro", 60, back.kcal)
+        back.close(); back.start(plan); assertNull(back.kcal)
+    }
+
+    @Test fun `nei recuperi si beve un sorso ogni tanto, e solo se lo si vuole`() {
+        val long = Plan.Session(listOf(item("squat", 9, 8)), Policy(Effort.MODERATO, 13, 130))
+        fun set(rest: Int) { w.command(Command.AVANTI); w.go(20); w.command(Command.AVANTI); w.go(rest) }
+        w.start(long); set(1); assertFalse("all'inizio non serve", w.sip)
+        clock.at += 12 * 60_000L; w.tick()
+        set(1)
+        assertTrue(w.sip); assertTrue(ear.said.last().endsWith("Bevi un sorso.")); assertEquals("Bevi un sorso", ear.sent.last().detail)
+        w.sipped(); assertFalse(w.sip)
+        w.command(Command.AVANTI); set(1); assertFalse("non a ogni recupero", w.sip)
+        w.close()
+        diary.update { it.copy(water = it.water.copy(sips = false)) }
+        w.start(long); clock.at += 13 * 60_000L; w.tick(); set(1); assertFalse(w.sip)
+    }
 }

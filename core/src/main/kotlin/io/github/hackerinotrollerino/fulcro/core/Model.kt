@@ -106,4 +106,8 @@ data class SymptomRecord(val date: LocalDate, val symptom: Symptom, val cleared:
 @Serializable
 data class DayHealth(
     val date: LocalDate, val sleepMinutes: Int? = null, val restingHr: Int? = null, val hrvMs: Double? = null,
+    /** A che ora ti sei svegliato, in minuti dalla mezzanotte. */
+    val woke: Int? = null,
+    /** A che ora ti sei addormentato, contando dalla mezzanotte: prima è negativo. */
+    val bed: Int? = null,
 )

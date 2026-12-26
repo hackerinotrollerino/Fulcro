@@ -25,7 +25,7 @@ value class Work(val points: Double) {
         /** Quanto aggiunge ogni punto di sforzo oltre il previsto. Corregge, non decide: una leggera sentita dura vale al massimo un terzo in più. */
         private const val FELT = 1 / 18.0
 
-        private val Effort.rpe get() = when (this) { Effort.LEGGERO -> 9.0; Effort.MODERATO -> 12.0; Effort.IMPEGNATIVO -> 14.0; Effort.INTENSO -> TOP_RPE }
+        internal val Effort.rpe get() = when (this) { Effort.LEGGERO -> 9.0; Effort.MODERATO -> 12.0; Effort.IMPEGNATIVO -> 14.0; Effort.INTENSO -> TOP_RPE }
 
         /** Quanto vale un minuto. Il leggero pesa poco: tanta mobilità non fa una sessione dura. */
         private val Effort.weight get() = when (this) { Effort.LEGGERO -> 0.4; Effort.MODERATO -> 3.0; Effort.IMPEGNATIVO -> 4.5; Effort.INTENSO -> 5.0 }

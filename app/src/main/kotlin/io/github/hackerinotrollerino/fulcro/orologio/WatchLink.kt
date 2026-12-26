@@ -26,6 +26,8 @@ class WatchLink(
     /** Battiti con la loro età in millisecondi, dal più vecchio. */
     private val onBeats: (List<Pair<Int, Long>>) -> Unit,
     private val onCommand: (Command) -> Unit,
+    /** Le calorie bruciate dall'inizio della sessione. */
+    private val onCalories: (Int) -> Unit,
     /** L'orologio si è fatto vivo a sessione già iniziata. */
     private val onFound: () -> Unit,
 ) {
@@ -47,6 +49,7 @@ class WatchLink(
         when (m.path) {
             Wire.BATTITI -> { grouped = true; onBeats(Wire.decodeBeats(m.data)) }
             Wire.BATTITO -> if (!grouped) Wire.decodeBpm(m.data)?.let { onBeats(listOf(it to 0L)) }
+            Wire.CALORIE -> Wire.decodeCalories(m.data)?.let(onCalories)
             Wire.COMANDO -> Wire.decodeCommand(m.data)?.let(onCommand)
         }
     }
@@ -64,6 +67,7 @@ class WatchLink(
     private val fake = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             intent.getIntExtra("bpm", 0).takeIf { it > 0 }?.let { onBeats(listOf(it to 0L)) }
+            intent.getIntExtra("kcal", 0).takeIf { it > 0 }?.let(onCalories)
             intent.getStringExtra("comando")?.let { Wire.decodeCommand(it.encodeToByteArray()) }?.let(onCommand)
         }
     }

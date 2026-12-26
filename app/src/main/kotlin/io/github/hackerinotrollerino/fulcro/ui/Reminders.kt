@@ -62,13 +62,13 @@ fun ReminderGroup(model: AppModel) {
             toggle("Riepilogo del lunedì", "Com'è andata la settimana.", Segni.Andamenti, Tint.TWO, r.recap) { on -> set { it.copy(recap = on) } }
         }
     }
-    if (picking) PickTime(time, r.minute != null, { picking = false }, { set { it.copy(minute = null) } }) { t -> set { it.copy(minute = t.hour * 60 + t.minute) } }
+    if (picking) PickTime("A che ora ti avviso?", time, r.minute != null, { picking = false }, { set { it.copy(minute = null) } }) { t -> set { it.copy(minute = t.hour * 60 + t.minute) } }
 }
 
 @Composable
-private fun PickTime(now: LocalTime, chosen: Boolean, onDismiss: () -> Unit, onAuto: () -> Unit, onPick: (LocalTime) -> Unit) {
+fun PickTime(title: String, now: LocalTime, chosen: Boolean, onDismiss: () -> Unit, onAuto: () -> Unit, onPick: (LocalTime) -> Unit) {
     val state = rememberTimePickerState(now.hour, now.minute, true)
-    TimePickerDialog(onDismiss, title = { Text("A che ora ti avviso?", Modifier.padding(bottom = 20.dp), style = MaterialTheme.typography.labelLarge) },
+    TimePickerDialog(onDismiss, title = { Text(title, Modifier.padding(bottom = 20.dp), style = MaterialTheme.typography.labelLarge) },
         confirmButton = { TextButton({ onDismiss(); onPick(LocalTime.of(state.hour, state.minute)) }) { Text("Salva") } },
         dismissButton = {
             Row {

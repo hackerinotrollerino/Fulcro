@@ -1,5 +1,5 @@
-La sessione continua anche se cambi app, con una notifica che mostra tempo e comandi. Se si interrompe, la ritrovi e puoi riprenderla.
+Arriva Acqua: Fulcro ti dice quanto bere e ti avvisa al polso quando è ora. L'obiettivo cambia con allenamenti, calorie, passi e caldo.
 
-Puoi cambiare un esercizio con "Cambia", allenarti con uno solo dalla sua scheda, e le ripetizioni hanno un ritmo da seguire.
+Per iniziare apri Fulcro sull'orologio e accetta i permessi. Poi, sul telefono, collega peso e movimento da Acqua, in "Avvisi e quantità".
 
-Tornano flessioni, plank, crunch e squat anche a chi è forte. Una copia dei tuoi dati può salvarsi da sola ogni settimana: la attivi dal Profilo.
+Sull'orologio puoi aggiungere il widget Acqua accanto al quadrante: scorri verso sinistra, tieni premuto, tocca + e scegli Acqua. Un tocco e il bicchiere è segnato.

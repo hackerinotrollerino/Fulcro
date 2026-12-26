@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -57,7 +56,6 @@ import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.CircularProgressIndicator
-import androidx.wear.compose.material3.ColorScheme
 import androidx.wear.compose.material3.CompactButton
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.EdgeButtonSize
@@ -67,7 +65,6 @@ import androidx.wear.compose.material3.ProgressIndicatorDefaults
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TimeText
-import androidx.wear.compose.material3.dynamicColorScheme
 import io.github.hackerinotrollerino.fulcro.core.Command
 import io.github.hackerinotrollerino.fulcro.core.Phase
 import io.github.hackerinotrollerino.fulcro.updates.UpdateState
@@ -96,8 +93,7 @@ class WatchActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            // I colori del quadrante scelto, come nelle app dei Pixel Watch.
-            MaterialTheme(dynamicColorScheme(this) ?: ColorScheme()) {
+            WatchTheme {
                 val s by HeartService.state.collectAsStateWithLifecycle()
                 // Acceso solo mentre ci si allena. Leggendo il battito da soli lo schermo si abbassa e il numero resta visibile; a riposo si spegne come sempre.
                 val training = s.running && s.view != null && s.view?.phase != Phase.FINE
@@ -119,7 +115,10 @@ class WatchActivity : ComponentActivity() {
     /** Aperta dal telefono: la lettura parte subito, se i permessi ci sono gia'. */
     private fun open(intent: Intent) {
         if (intent.action == Intent.ACTION_VIEW) request()
-        if (BuildConfig.DEBUG) HeartService.simulate(intent.getIntExtra("bpm", 0), intent.getStringExtra("vista"))
+        if (BuildConfig.DEBUG) {
+            HeartService.simulate(intent.getIntExtra("bpm", 0), intent.getStringExtra("vista"))
+            WaterWatch.simulate(intent.getStringExtra("acqua"), intent.getBooleanExtra("suona", false))
+        }
     }
 
     private fun request() = if (needed.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) begin() else ask.launch(needed)
@@ -128,12 +127,15 @@ class WatchActivity : ComponentActivity() {
         // La notifica e' facoltativa, gli altri due no.
         denied = needed.take(2).any { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (!denied) HeartService.start(this)
+        // Gli stessi permessi servono all'acqua.
+        lifecycleScope.launch { WaterWatch.refresh() }
     }
 
     override fun onStart() {
         super.onStart()
         Updater.visible = true
         lifecycleScope.launch { if (Updater.state.value !is UpdateState.Ready) Updater.prepare(applicationContext) }
+        lifecycleScope.launch { WaterWatch.refresh() }
     }
 
     override fun onStop() {
@@ -226,16 +228,20 @@ private fun Idle(denied: Boolean, onStart: () -> Unit) {
     var allowed by remember { mutableStateOf(context.packageManager.canRequestPackageInstalls()) }
     val settings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { allowed = context.packageManager.canRequestPackageInstalls() }
     val scroll = rememberScrollState()
-    // Scorre, anche con la corona: su uno schermo rotondo l'ultimo tasto finirebbe tagliato. Se c'è posto resta tutto al centro.
-    ScreenScaffold(scroll) { BoxWithConstraints(Modifier.fillMaxSize()) { Column(
-        Modifier.fillMaxSize().rotaryScrollable(RotaryScrollableDefaults.behavior(scroll), rememberActiveFocusRequester()).verticalScroll(scroll).heightIn(min = maxHeight).padding(horizontal = 24.dp, vertical = 36.dp),
-        Arrangement.spacedBy(10.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
-    ) {
-        Text("Fulcro", style = MaterialTheme.typography.titleLarge)
-        Text(if (denied) "Senza il permesso del battito non posso avvisarti." else "Avvia la sessione dal telefono: qui parte da sola.", textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
-        Button(onStart) { Text("Leggi il battito") }
-        if (allowed) Text(if (update is UpdateState.Ready) "Aggiornamento pronto" else "Versione ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelSmall)
-        // Serve una volta sola: senza, Android non lascia che l'app si aggiorni.
-        else CompactButton({ settings.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))) }, colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onBackground)) { Text("Permetti aggiornamenti") }
-    } } }
+    // Scorre, anche con la corona: l'acqua si usa tutto il giorno e riempie il primo schermo, il resto è appena sotto.
+    ScreenScaffold(scroll) { BoxWithConstraints(Modifier.fillMaxSize()) {
+        val tall = maxHeight
+        Column(Modifier.fillMaxSize().rotaryScrollable(RotaryScrollableDefaults.behavior(scroll), rememberActiveFocusRequester()).verticalScroll(scroll), horizontalAlignment = Alignment.CenterHorizontally) {
+            WaterToday(tall)
+            Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 48.dp), Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally) {
+                WaterMore()
+                Text("Allenamento", Modifier.padding(top = 14.dp), style = MaterialTheme.typography.titleMedium)
+                Text(if (denied) "Senza il permesso del battito non posso avvisarti." else "Avvia la sessione dal telefono: qui parte da sola.", textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
+                Button(onStart, colors = ButtonDefaults.filledTonalButtonColors()) { Text("Leggi il battito") }
+                if (allowed) Text(if (update is UpdateState.Ready) "Aggiornamento pronto" else "Versione ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelSmall)
+                // Serve una volta sola: senza, Android non lascia che l'app si aggiorni.
+                else CompactButton({ settings.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))) }, colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onBackground)) { Text("Permetti aggiornamenti") }
+            }
+        }
+    } }
 }

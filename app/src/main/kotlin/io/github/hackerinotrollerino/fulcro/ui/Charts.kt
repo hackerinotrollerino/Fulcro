@@ -99,21 +99,28 @@ fun LineChart(points: List<Point>, format: (Double) -> String, start: Int = poin
     }
 }
 
-/** Colonne a pillola per settimana, con il valore sopra ciascuna; quella in corso è piena. */
+/** Una colonna: [share] è l'altezza da 0 a 1, [strong] la mette in evidenza. */
+class Bar(val label: String, val shown: String, val share: Float, val strong: Boolean)
+
+/** Colonne a pillola, con il valore sopra ciascuna. */
+@Composable
+fun Columns(bars: List<Bar>) = Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.Bottom) {
+    for (b in bars) Column(Modifier.weight(1f).semantics(mergeDescendants = true) { }, Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
+        Text(b.shown, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        Box(Modifier.fillMaxWidth(0.8f).height(116.dp).clip(CircleShape).background(trough), Alignment.BottomCenter) {
+            if (b.share > 0) Box(Modifier.fillMaxWidth().fillMaxHeight(b.share.coerceIn(0.24f, 1f)).clip(CircleShape)
+                .background(if (b.strong) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer))
+        }
+        Text(b.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+    }
+}
+
+/** I minuti di ogni settimana; quella in corso è piena. */
 @Composable
 fun WeekColumns(weeks: List<Pair<LocalDate, Int>>) {
     val top = weeks.maxOf { it.second }.coerceAtLeast(1)
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.Bottom) {
-        weeks.forEachIndexed { i, (monday, minutes) ->
-            val current = i == weeks.lastIndex
-            Column(Modifier.weight(1f).semantics(mergeDescendants = true) { }, Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
-                Text("$minutes", style = MaterialTheme.typography.labelMedium)
-                Box(Modifier.fillMaxWidth(0.8f).height(116.dp).clip(CircleShape).background(trough), Alignment.BottomCenter) {
-                    if (minutes > 0) Box(Modifier.fillMaxWidth().fillMaxHeight((minutes.toFloat() / top).coerceAtLeast(0.24f)).clip(CircleShape)
-                        .background(if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer))
-                }
-                Text(if (current) "Ora" else "${monday.dayOfMonth}/${monday.monthValue}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-            }
-        }
-    }
+    Columns(weeks.mapIndexed { i, (monday, minutes) ->
+        val current = i == weeks.lastIndex
+        Bar(if (current) "Ora" else "${monday.dayOfMonth}/${monday.monthValue}", "$minutes", minutes.toFloat() / top, current)
+    })
 }

@@ -1,0 +1,8 @@
+<resources>
+    <color name="acqua_fondo">@android:color/system_neutral1_800</color>
+    <color name="acqua_vuoto">@android:color/system_accent1_800</color>
+    <color name="acqua_pieno">@android:color/system_accent1_200</color>
+    <color name="acqua_su_pieno">@android:color/system_accent1_800</color>
+    <color name="acqua_testo">@android:color/system_neutral1_100</color>
+    <color name="acqua_testo_tenue">@android:color/system_neutral2_200</color>
+</resources>

@@ -15,11 +15,19 @@
     <uses-permission android:name="android.permission.health.READ_SLEEP" />
     <uses-permission android:name="android.permission.health.READ_RESTING_HEART_RATE" />
     <uses-permission android:name="android.permission.health.READ_HEART_RATE_VARIABILITY" />
+    <!-- Per l'acqua: chi pesa di più ha bisogno di bere di più, e chi si muove suda. -->
+    <uses-permission android:name="android.permission.health.READ_WEIGHT" />
+    <uses-permission android:name="android.permission.health.READ_EXERCISE" />
+    <uses-permission android:name="android.permission.health.READ_STEPS" />
+    <uses-permission android:name="android.permission.health.READ_TOTAL_CALORIES_BURNED" />
+    <uses-permission android:name="android.permission.health.WRITE_HYDRATION" />
     <uses-permission android:name="android.permission.health.WRITE_EXERCISE" />
     <uses-permission android:name="android.permission.health.WRITE_HEART_RATE" />
 
     <queries>
         <package android:name="com.google.android.apps.healthdata" />
+        <!-- L'app del Pixel Watch, da dove si sistemano i widget dell'orologio. -->
+        <package android:name="com.google.android.apps.wear.companion" />
         <intent>
             <action android:name="android.intent.action.DIAL" />
         </intent>
@@ -47,6 +55,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
         <!-- I tasti dei promemoria entrano da qui con i minuti già scelti. Non è esportata: le altre app non possono avviare una sessione. -->
@@ -90,5 +101,47 @@
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
             </intent-filter>
         </receiver>
+
+        <!-- L'acqua: la sveglia di riserva, i tasti della notifica e del widget. -->
+        <receiver android:name=".avvisi.WaterReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".avvisi.WaterWidget"
+            android:exported="false"
+            android:label="@string/widget_nome">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_acqua" />
+        </receiver>
+
+        <!-- Quello che arriva dall'orologio anche ad app chiusa. La chiama Google Play Services, che accetta solo messaggi di app con la stessa firma. -->
+        <service
+            android:name=".orologio.WatchDataService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+                <data android:scheme="wear" />
+                <data android:host="*" />
+                <data android:pathPrefix="/fulcro/bevuto" />
+                <data android:pathPrefix="/fulcro/giornata" />
+            </intent-filter>
+            <!-- L'orologio dice se può avvisare da solo o se tocca al telefono. -->
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.CAPABILITY_CHANGED" />
+                <data android:scheme="wear" />
+                <data android:host="*" />
+                <data android:path="/fulcro_acqua" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>
