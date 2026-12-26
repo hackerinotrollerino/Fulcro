@@ -6,12 +6,14 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -30,10 +32,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -58,18 +65,21 @@ data class Point(val x: Float, val y: Double, val label: String)
 
 /**
  * Una misura nel tempo. Toccando o trascinando si legge il punto più vicino; all'inizio è scelto [start].
- * Con [daily] la linea è una media e i valori di ogni giorno restano sotto, attenuati.
+ * Con [daily] la linea è una media e i valori di ogni giorno restano sotto, attenuati. [range]: la scala intera, per una misura che ne ha una sua; altrimenti la decidono i dati.
  */
 @Composable
-fun LineChart(points: List<Point>, format: (Double) -> String, start: Int = points.lastIndex, daily: List<Double>? = null) {
+fun LineChart(points: List<Point>, format: (Double) -> String, start: Int = points.lastIndex, daily: List<Double>? = null, range: ClosedFloatingPointRange<Double>? = null) {
     var picked by remember(points.size, points.last()) { mutableStateOf(start) }
     val lo = minOf(points.minOf { it.y }, daily?.min() ?: Double.MAX_VALUE)
     val hi = maxOf(points.maxOf { it.y }, daily?.max() ?: -Double.MAX_VALUE)
     val pad = ((hi - lo) * 0.15).coerceAtLeast(1.0)
+    // Anche con la scala fissa resta un filo di margine: la linea a 100 non deve finire tagliata sul bordo.
+    val floor = range?.let { it.start - (it.endInclusive - it.start) * 0.04 } ?: (lo - pad)
+    val roof = range?.let { it.endInclusive + (it.endInclusive - it.start) * 0.04 } ?: (hi + pad)
     val first = points.first().x
     val span = (points.last().x - first).coerceAtLeast(0.001f)
     fun x(p: Point) = (p.x - first) / span
-    fun y(v: Double) = (1 - (v - lo + pad) / (hi - lo + 2 * pad)).toFloat()
+    fun y(v: Double) = (1 - (v - floor) / (roof - floor)).toFloat()
     fun near(at: Float) = points.indices.minBy { abs(x(points[it]) - at) }
     val now = points[picked.coerceIn(points.indices)]
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
@@ -104,14 +114,28 @@ class Bar(val label: String, val shown: String, val share: Float, val strong: Bo
 
 /** Colonne a pillola, con il valore sopra ciascuna. */
 @Composable
-fun Columns(bars: List<Bar>) = Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.Bottom) {
-    for (b in bars) Column(Modifier.weight(1f).semantics(mergeDescendants = true) { }, Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
-        Text(b.shown, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-        Box(Modifier.fillMaxWidth(0.8f).height(116.dp).clip(CircleShape).background(trough), Alignment.BottomCenter) {
-            if (b.share > 0) Box(Modifier.fillMaxWidth().fillMaxHeight(b.share.coerceIn(0.24f, 1f)).clip(CircleShape)
-                .background(if (b.strong) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer))
+fun Columns(bars: List<Bar>) = BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val colors = MaterialTheme.colorScheme
+    // Il contenitore del tema e il binario hanno la stessa luminosità: senza la differenza di colore le colonne sparirebbero.
+    val plain = colors.primary.copy(alpha = 0.65f).compositeOver(colors.surfaceBright)
+    val track = trough.copy(alpha = 0.5f)
+    val small = MaterialTheme.typography.labelSmall
+    val measurer = rememberTextMeasurer()
+    val wide = (maxWidth - 6.dp * (bars.size - 1)) / bars.size
+    // Con il testo ingrandito le date non ci stanno tutte: se ne scrive una sì e una no, contando dall'ultima, e ognuna prende il posto di due.
+    val tight = with(LocalDensity.current) { bars.maxOf { measurer.measure(it.label, small, maxLines = 1, softWrap = false).size.width }.toDp() } > wide
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.Bottom) {
+        bars.forEachIndexed { i, b ->
+            Column(Modifier.weight(1f).clearAndSetSemantics { contentDescription = "${b.label}: ${b.shown}" }, Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
+                Fitted(b.shown, MaterialTheme.typography.labelMedium)
+                // La forma la dà il binario: la colonna lo riempie dal basso, e anche quelle piccole restano in proporzione.
+                Box(Modifier.fillMaxWidth(0.8f).height(116.dp).clip(CircleShape).background(track), Alignment.BottomCenter) {
+                    if (b.share > 0) Box(Modifier.fillMaxWidth().fillMaxHeight(b.share.coerceIn(0.04f, 1f)).background(if (b.strong) colors.primary else plain))
+                }
+                if (!tight) Fitted(b.label, small, color = colors.onSurfaceVariant)
+                else Fitted(if ((bars.lastIndex - i) % 2 == 0) b.label else "", small, Modifier.requiredWidth(wide * 2), colors.onSurfaceVariant, TextAlign.Center)
+            }
         }
-        Text(b.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
     }
 }
 

@@ -41,8 +41,10 @@ import io.github.hackerinotrollerino.fulcro.core.skinUncheck
 import io.github.hackerinotrollerino.fulcro.core.skinUnextra
 import io.github.hackerinotrollerino.fulcro.core.undrink
 import io.github.hackerinotrollerino.fulcro.dati.Copies
+import io.github.hackerinotrollerino.fulcro.dati.Diary
 import io.github.hackerinotrollerino.fulcro.dati.Health
 import io.github.hackerinotrollerino.fulcro.dati.Local
+import io.github.hackerinotrollerino.fulcro.orologio.Guard
 import io.github.hackerinotrollerino.fulcro.schermo.Gate
 import io.github.hackerinotrollerino.fulcro.schermo.Usage
 import io.github.hackerinotrollerino.fulcro.updates.UpdateState
@@ -52,6 +54,8 @@ import java.io.IOException
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -137,6 +141,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     // ---- Acqua
     /** Chi avvisa quando è ora di bere. */
     val guard get() = fulcro.water.guard
+    /** Gli avvisi per bere toccherebbero al telefono, ma non ha il permesso di darli. */
+    val mute get() = guard == Guard.TELEFONO && !nudged
     /** Falso se l'orologio c'è ma il widget dell'acqua non è ancora accanto al quadrante. */
     val beside get() = fulcro.water.beside
     /** La scheda da aprire, chiesta da una notifica o dal widget. */
@@ -148,9 +154,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
     fun undrink(at: Long) {
         update { it.undrink(at) }
-        viewModelScope.launch { runCatching { withContext(Dispatchers.IO) { if (healthAvailable) fulcro.health.eraseWater(at) } }.onFailure { Log.w(TAG, "Bevuta non tolta da Connessione Salute", it) } }
+        fulcro.eraseWater(at)
     }
-    fun water(change: (WaterSettings) -> WaterSettings) = update { it.copy(water = change(it.water)) }
+    fun water(change: (WaterSettings) -> WaterSettings) = update { d ->
+        val new = change(d.water)
+        // Riaccesi, gli avvisi ricominciano da capo: i giorni in cui erano spenti non contano come silenzio.
+        d.copy(water = if (new.on && (!d.water.on || new.since == null)) new.copy(since = today) else new)
+    }
     fun shade(shade: Shade) = update { it.copy(shades = it.shades + (today to shade)) }
     fun hot(on: Boolean) = update { it.copy(hot = if (on) it.hot + today else it.hot - today) }
 
@@ -199,8 +209,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun rate(feel: Feel) = workout.rate(feel)
     fun correct(count: Int) = workout.correct(count)
     fun act(action: (SessionRunner) -> Unit) = workout.act(action)
+    /** Il tasto grande: un doppio tocco vale una volta sola. */
+    fun forward(action: (SessionRunner) -> Unit) = workout.forward(action)
     /** Dal recupero si passa direttamente alla serie, con un tocco solo. */
-    fun startSet() = act { it.skipRest(now); it.start(now) }
+    fun startSet() = forward { it.skipRest(now); it.start(now) }
 
     fun speak(on: Boolean) {
         update { it.copy(voice = on) }
@@ -220,7 +232,29 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         news = null
     }
 
+    fun forgive(symptom: SymptomRecord) = update { it.without(symptom) }
+
     suspend fun trace(s: SessionRecord): List<HeartSample> = diary.trace(s.startedAt)
+
+    /** La sessione appena eliminata, finché si può ancora ripensarci. */
+    var erased by mutableStateOf<Diary.Erased?>(null)
+        private set
+    private var forgetting: Job? = null
+    fun erase(s: SessionRecord) {
+        forgetting?.cancel()
+        forgetting = viewModelScope.launch {
+            erased = diary.erase(s)
+            fulcro.eraseSession(s.startedAt)
+            delay(RIPENSAMENTO_MS)
+            erased = null
+        }
+    }
+    fun unerase() {
+        forgetting?.cancel()
+        erased?.let(diary::unerase)
+        erased = null
+        fulcro.sendSessions()
+    }
 
     // ---- Copie
     fun export(to: Uri, done: (String) -> Unit) = viewModelScope.launch {
@@ -265,5 +299,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private fun copyState() = CopyState(Copies.name(getApplication()), local.copiedAt, local.copyFailed)
 
-    private companion object { const val TAG = "Fulcro" }
+    private companion object {
+        const val TAG = "Fulcro"
+        /** Per quanto resta «Annulla» dopo aver eliminato una sessione. */
+        const val RIPENSAMENTO_MS = 8_000L
+    }
 }

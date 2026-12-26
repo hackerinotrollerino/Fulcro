@@ -64,7 +64,7 @@ private val date = DateTimeFormatter.ofPattern("d MMMM", Locale.ITALIAN)
 
 /** L'ora di adesso, per sapere quale routine tocca. */
 @Composable
-private fun rememberClock(): LocalDateTime = LocalDateTime.ofInstant(Instant.ofEpochMilli(rememberNow()), ZoneId.systemDefault())
+fun rememberClock(): LocalDateTime = LocalDateTime.ofInstant(Instant.ofEpochMilli(rememberNow()), ZoneId.systemDefault())
 
 private val SkinStep.icon: ImageVector get() = when (this) {
     SkinStep.LAVA_MATTINA, SkinStep.LAVA_SERA -> Segni.Sapone

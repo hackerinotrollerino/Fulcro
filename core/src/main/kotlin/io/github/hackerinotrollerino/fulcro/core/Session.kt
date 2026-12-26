@@ -71,7 +71,12 @@ data class SessionState(
     val edits: Int = 0,
     /** La fermata per il battito è arrivata nell'ultima serie: dopo c'è solo il riepilogo. */
     val last: Boolean = false,
+    /** Recupero e obiettivo com'erano prima di un voto oltre il tetto: servono a chi si corregge. */
+    val eased: Eased? = null,
 )
+
+@Serializable
+data class Eased(val restMs: Long, val target: Int)
 
 @Serializable
 data class SavedItem(val id: String, val block: Block, val sets: Int, val target: Int, val rest: Int, val reason: String)
@@ -101,9 +106,13 @@ data class SavedSession(
 
 /** Svolgimento di una sessione. Non legge mai l'orologio da solo: l'ora arriva sempre da fuori. */
 class SessionRunner private constructor(
-    val plan: Plan.Session, val date: LocalDate, val startedAt: Long, initial: SessionState, records: List<SetRecord>, beats: List<HeartSample>, private val away: Long,
+    val plan: Plan.Session, val date: LocalDate, val startedAt: Long, initial: SessionState, records: List<SetRecord>, beats: List<HeartSample>,
+    /** Il tempo in cui non ci si stava allenando. */
+    private var away: Long,
+    /** L'ultima volta che è cambiato qualcosa: la fase, o l'inizio e la fine di una pausa. */
+    private var touched: Long,
 ) {
-    constructor(plan: Plan.Session, date: LocalDate, now: Long) : this(plan, date, now, SessionState(since = now, target = plan.items.first().target), emptyList(), emptyList(), 0)
+    constructor(plan: Plan.Session, date: LocalDate, now: Long) : this(plan, date, now, SessionState(since = now, target = plan.items.first().target), emptyList(), emptyList(), 0, now)
 
     private val policy = plan.policy
     private val guard = HeartGuard(policy.maxHeartRate)
@@ -168,21 +177,40 @@ class SessionRunner private constructor(
         else -> (state.set - 1f) / item.sets
     }
 
+    /**
+     * Vero se il tasto principale può rispondere. A ogni fase cambia significato ma resta nello stesso punto:
+     * un secondo tocco subito dopo il primo è uno di troppo, e farebbe partire la serie dopo.
+     */
+    fun ready(now: Long): Boolean = now - touched !in 0 until DOPPIO_TOCCO_MS
+
+    /** Da chiamare prima di ogni cambio di fase. La pausa ancora aperta non è allenamento, e nemmeno un'attesa troppo lunga prima di una serie. */
+    private fun leave(now: Long) {
+        unpause(now)
+        if (state.phase == Phase.PRONTO) away += (now - state.since - ATTESA_MS).coerceAtLeast(0)
+        touched = now
+    }
+
     fun start(now: Long) {
         if (state.phase != Phase.PRONTO) return
+        leave(now)
         samples.clear()
         lastEnd = null
         val ready = if (item.exercise.dose is Dose.Seconds) PREPARAZIONE_MS else 0
-        state = state.copy(phase = Phase.SERIE, since = now + ready, toRate = null, pausedAt = null)
+        state = state.copy(phase = Phase.SERIE, since = now + ready, toRate = null, eased = null)
     }
 
     fun pause(now: Long) {
-        if (state.phase != Phase.FINE && state.phase != Phase.FERMO && state.pausedAt == null) state = state.copy(pausedAt = now)
+        if (state.phase != Phase.FINE && state.phase != Phase.FERMO && state.pausedAt == null) {
+            state = state.copy(pausedAt = now)
+            touched = now
+        }
     }
 
-    /** I conti alla rovescia riprendono da dove erano. */
+    /** I conti alla rovescia riprendono da dove erano, e la pausa non vale come allenamento. */
     fun unpause(now: Long) {
         val from = state.pausedAt ?: return
+        away += (now - from).coerceAtLeast(0)
+        touched = now
         state = state.copy(since = state.since + (now - from), pausedAt = null)
     }
 
@@ -191,14 +219,14 @@ class SessionRunner private constructor(
         if (state.pausedAt != null) return
         when (state.phase) {
             Phase.SERIE -> timed(now)?.let { if (it.step == Step.TIENI && it.leftMs == 0L) finishSet(now) }
-            Phase.RECUPERO -> if (remaining(now) == 0L) state = state.copy(phase = Phase.PRONTO, since = now)
+            Phase.RECUPERO -> if (remaining(now) == 0L) { leave(now); state = state.copy(phase = Phase.PRONTO, since = now) }
             else -> Unit
         }
     }
 
     fun finishSet(now: Long, count: Int = state.target) {
         if (state.phase != Phase.SERIE) return
-        unpause(now)
+        leave(now)
         record(now, count)
         rest(now)
     }
@@ -207,27 +235,30 @@ class SessionRunner private constructor(
     private fun rest(now: Long) {
         val rest = item.restSeconds * 1000L
         advance()
-        state = if (state.phase == Phase.FINE) state else state.copy(phase = Phase.RECUPERO, since = now, restMs = rest, toRate = done.lastIndex)
+        state = if (state.phase == Phase.FINE) state else state.copy(phase = Phase.RECUPERO, since = now, restMs = rest, toRate = done.lastIndex, eased = null)
     }
 
     /** Interrompe la serie in corso contando solo quanto fatto: nelle serie a tempo lo ricava dal cronometro. */
     fun stopSet(now: Long) {
         if (state.phase != Phase.SERIE) return
-        if (timed(now)?.step == Step.PREPARATI) state = state.copy(phase = Phase.PRONTO, since = now, pausedAt = null)
+        if (timed(now)?.step == Step.PREPARATI) giveUp(now)
         else finishSet(now, if (item.exercise.dose is Dose.Reps) state.target else partial(now))
     }
 
     /** Interrotta perché non si sta bene: non è un "Fatto". Registra una stima prudente e segna la serie come non finita. */
     fun abortSet(now: Long) {
         if (state.phase != Phase.SERIE) return
-        if (elapsed(now) < 0) {
-            state = state.copy(phase = Phase.PRONTO, since = now, pausedAt = null)
-            return
-        }
+        if (elapsed(now) < 0) return giveUp(now)
         val count = partial(now)
-        unpause(now)
+        leave(now)
         record(now, count, stopped = true)
         rest(now)
+    }
+
+    /** Fermata mentre ci si metteva in posizione: la serie non è mai cominciata. */
+    private fun giveUp(now: Long) {
+        leave(now)
+        state = state.copy(phase = Phase.PRONTO, since = now)
     }
 
     /** Quanto è stato fatto finora: i secondi del cronometro, oppure le ripetizioni che stanno nel tempo passato. */
@@ -262,14 +293,16 @@ class SessionRunner private constructor(
     }
 
     fun skipRest(now: Long) {
-        if (state.phase == Phase.RECUPERO) state = state.copy(phase = Phase.PRONTO, since = now, pausedAt = null)
+        if (state.phase != Phase.RECUPERO) return
+        leave(now)
+        state = state.copy(phase = Phase.PRONTO, since = now)
     }
 
     fun skipExercise(now: Long) {
         if (state.phase == Phase.FINE || state.phase == Phase.FERMO) return
-        state = state.copy(set = item.sets)
+        leave(now)
+        state = state.copy(set = item.sets, eased = null)
         advance()
-        state = state.copy(pausedAt = null)
         if (state.phase != Phase.FINE) state = state.copy(phase = Phase.PRONTO, since = now)
     }
 
@@ -279,18 +312,23 @@ class SessionRunner private constructor(
         state = state.copy(edits = state.edits + 1)
     }
 
-    /** Sforzo percepito dell'ultima serie. Oltre il tetto di oggi: più recupero e meno ripetizioni da subito. */
+    /** Sforzo percepito dell'ultima serie. Oltre il tetto di oggi: più recupero e meno ripetizioni da subito. Se era la faccina sbagliata, torna tutto com'era. */
     fun rate(rpe: Int) {
         val i = state.toRate ?: return
         val before = done[i].rpe ?: 0
         done[i] = done[i].copy(rpe = rpe)
         state = state.copy(edits = state.edits + 1)
-        if (rpe > policy.maxRpe && before <= policy.maxRpe && (state.phase == Phase.RECUPERO || state.phase == Phase.PRONTO)) {
+        if (state.phase != Phase.RECUPERO && state.phase != Phase.PRONTO) return
+        val eased = state.eased
+        if (rpe <= policy.maxRpe) {
+            if (eased != null) state = state.copy(restMs = eased.restMs, target = eased.target, eased = null)
+        } else if (before <= policy.maxRpe) {
             val same = item.exercise.id == done[i].exerciseId
             val step = if (item.exercise.dose is Dose.Seconds) 10 else 2
             state = state.copy(
                 restMs = state.restMs + 30_000,
                 target = if (same) (state.target - step).coerceAtLeast(minOf(state.target, item.exercise.dose.min)) else state.target,
+                eased = Eased(state.restMs, state.target),
             )
         }
     }
@@ -308,12 +346,13 @@ class SessionRunner private constructor(
     }
 
     private fun hold(now: Long) {
+        leave(now)
         if (state.phase == Phase.SERIE && elapsed(now) >= 0) {
             record(now, partial(now).let { if (item.exercise.dose is Dose.Reps) minOf(it, state.target / 2) else it }, over = true)
             advance()
         }
         // Anche nell'ultima serie ci si ferma e si aspetta che il battito scenda: il riepilogo viene dopo.
-        state = state.copy(phase = Phase.FERMO, since = now, holds = state.holds + 1, toRate = null, pausedAt = null, last = state.phase == Phase.FINE)
+        state = state.copy(phase = Phase.FERMO, since = now, holds = state.holds + 1, toRate = null, eased = null, last = state.phase == Phase.FINE)
     }
 
     /** Si riparte solo a battito sceso; se l'orologio non risponde più, dopo una pausa più lunga. */
@@ -328,22 +367,25 @@ class SessionRunner private constructor(
     /** Dopo due fermate non si riparte con la parte principale: resta solo il defaticamento. */
     fun resume(now: Long) {
         if (!canResume(now)) return
-        if (state.last) return end()
+        if (state.last) return end(now)
+        leave(now)
         if (state.holds >= FERMATE_MASSIME && item.block != Block.DEFATICAMENTO) {
             val cool = plan.items.indexOfLast { it.block == Block.DEFATICAMENTO }
             state = if (cool < 0) state.copy(phase = Phase.FINE) else state.copy(index = cool, set = 1, target = plan.items[cool].target, phase = Phase.PRONTO, since = now)
         } else state = state.copy(phase = Phase.PRONTO, since = now)
     }
 
-    fun end() {
-        state = state.copy(phase = Phase.FINE, pausedAt = null)
+    fun end(now: Long) {
+        if (state.phase == Phase.FINE) return
+        leave(now)
+        state = state.copy(phase = Phase.FINE)
     }
 
     fun summary(now: Long) = SavedSession.record(date, startedAt, now, away, state.holds, done, trace.toList(), complete)
 
     /** La sessione com'è adesso, da mettere da parte. L'ora è quella dell'ultima cosa successa. */
     fun save(before: Int) = SavedSession(
-        plan.items.map { SavedItem(it.exercise.id, it.block, it.sets, it.target, it.restSeconds, it.reason) }, policy, date, startedAt, active, away, state, done.toList(), trace.toList(), before,
+        plan.items.map { SavedItem(it.exercise.id, it.block, it.sets, it.target, it.restSeconds, it.reason) }, policy, date, startedAt, maxOf(active, touched), away, state, done.toList(), trace.toList(), before,
     )
 
     companion object {
@@ -353,7 +395,7 @@ class SessionRunner private constructor(
             if (s.state.index !in items.indices || s.state.phase == Phase.FINE) return null
             val stopped = s.state.phase == Phase.FERMO
             val state = s.state.copy(phase = if (stopped) Phase.FERMO else Phase.PRONTO, since = if (stopped) s.state.since else now, pausedAt = null, bpm = null, bpmAt = 0)
-            return SessionRunner(Plan.Session(items, s.policy), s.date, s.startedAt, state, s.records, s.trace, s.away + (now - s.savedAt).coerceAtLeast(0))
+            return SessionRunner(Plan.Session(items, s.policy), s.date, s.startedAt, state, s.records, s.trace, s.away + (now - s.savedAt).coerceAtLeast(0), now)
         }
 
         const val PREPARAZIONE_MS = 5_000L
@@ -363,6 +405,10 @@ class SessionRunner private constructor(
         const val BATTITO_VECCHIO_MS = 15_000L
         const val DISCESA = 15
         const val FERMATE_MASSIME = 2
+        /** Quanto si può aspettare prima di una serie senza che smetta di contare come allenamento. */
+        const val ATTESA_MS = 120_000L
+        /** Per quanto il tasto principale ignora un secondo tocco. Pausa e "Non sto bene" invece rispondono sempre. */
+        const val DOPPIO_TOCCO_MS = 700L
         private const val CAMPIONE_MS = 5_000L
         /** Quando si misura di quanto è sceso il battito dopo una serie. */
         private val RIPRESA_MS = 30_000L..45_000L

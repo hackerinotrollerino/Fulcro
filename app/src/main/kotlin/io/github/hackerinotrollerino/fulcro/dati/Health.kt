@@ -71,28 +71,30 @@ class Health(private val context: Context) {
         val granted = granted()
         val range = TimeRangeFilter.between(today.minusDays(6).atStartOfDay(ZoneId.systemDefault()).toInstant(), Instant.now())
         return all(ExerciseSessionRecord::class, READ_EXERCISE in granted, range).filter { it.metadata.dataOrigin.packageName != context.packageName }.map { e ->
-            val (rpe, name) = kind(e.exerciseType)
+            val kind = kind(e.exerciseType)
             val kcal = if (READ_CALORIES in granted) client.aggregate(AggregateRequest(setOf(TotalCaloriesBurnedRecord.ENERGY_TOTAL), TimeRangeFilter.between(e.startTime, e.endTime)))[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories?.roundToInt() else null
-            Activity(e.startTime.toEpochMilli(), e.endTime.toEpochMilli(), rpe, e.title?.takeIf { it.isNotBlank() } ?: name, kcal)
+            Activity(e.startTime.toEpochMilli(), e.endTime.toEpochMilli(), kind.rpe, e.title?.takeIf { it.isNotBlank() } ?: kind.name, kcal, kind.legs)
         }
     }
 
-    /** Quanto fa sudare, a grandi linee, e come si chiama. */
-    private fun kind(type: Int): Pair<Int, String> = when (type) {
-        ExerciseSessionRecord.EXERCISE_TYPE_WALKING -> 9 to "Camminata"
-        ExerciseSessionRecord.EXERCISE_TYPE_YOGA -> 9 to "Yoga"
-        ExerciseSessionRecord.EXERCISE_TYPE_PILATES -> 10 to "Pilates"
-        ExerciseSessionRecord.EXERCISE_TYPE_STRETCHING -> 9 to "Stretching"
-        ExerciseSessionRecord.EXERCISE_TYPE_HIKING -> 12 to "Escursione"
-        ExerciseSessionRecord.EXERCISE_TYPE_BIKING, ExerciseSessionRecord.EXERCISE_TYPE_BIKING_STATIONARY -> 13 to "Bicicletta"
-        ExerciseSessionRecord.EXERCISE_TYPE_RUNNING, ExerciseSessionRecord.EXERCISE_TYPE_RUNNING_TREADMILL -> 15 to "Corsa"
-        ExerciseSessionRecord.EXERCISE_TYPE_HIGH_INTENSITY_INTERVAL_TRAINING -> 16 to "Allenamento a intervalli"
-        ExerciseSessionRecord.EXERCISE_TYPE_SWIMMING_POOL, ExerciseSessionRecord.EXERCISE_TYPE_SWIMMING_OPEN_WATER -> 12 to "Nuoto"
-        ExerciseSessionRecord.EXERCISE_TYPE_SOCCER -> 15 to "Calcio"
-        ExerciseSessionRecord.EXERCISE_TYPE_BASKETBALL -> 15 to "Basket"
-        ExerciseSessionRecord.EXERCISE_TYPE_TENNIS -> 14 to "Tennis"
-        ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING, ExerciseSessionRecord.EXERCISE_TYPE_WEIGHTLIFTING -> 12 to "Pesi"
-        else -> 12 to "Allenamento"
+    /** Quanto fa sudare, a grandi linee, come si chiama, e se a stancarsi sono soprattutto le gambe. */
+    private class Kind(val rpe: Int, val name: String, val legs: Boolean = false)
+
+    private fun kind(type: Int): Kind = when (type) {
+        ExerciseSessionRecord.EXERCISE_TYPE_WALKING -> Kind(9, "Camminata")
+        ExerciseSessionRecord.EXERCISE_TYPE_YOGA -> Kind(9, "Yoga")
+        ExerciseSessionRecord.EXERCISE_TYPE_PILATES -> Kind(10, "Pilates")
+        ExerciseSessionRecord.EXERCISE_TYPE_STRETCHING -> Kind(9, "Stretching")
+        ExerciseSessionRecord.EXERCISE_TYPE_HIKING -> Kind(12, "Escursione", legs = true)
+        ExerciseSessionRecord.EXERCISE_TYPE_BIKING, ExerciseSessionRecord.EXERCISE_TYPE_BIKING_STATIONARY -> Kind(13, "Bicicletta", legs = true)
+        ExerciseSessionRecord.EXERCISE_TYPE_RUNNING, ExerciseSessionRecord.EXERCISE_TYPE_RUNNING_TREADMILL -> Kind(15, "Corsa", legs = true)
+        ExerciseSessionRecord.EXERCISE_TYPE_HIGH_INTENSITY_INTERVAL_TRAINING -> Kind(16, "Allenamento a intervalli", legs = true)
+        ExerciseSessionRecord.EXERCISE_TYPE_SWIMMING_POOL, ExerciseSessionRecord.EXERCISE_TYPE_SWIMMING_OPEN_WATER -> Kind(12, "Nuoto")
+        ExerciseSessionRecord.EXERCISE_TYPE_SOCCER -> Kind(15, "Calcio", legs = true)
+        ExerciseSessionRecord.EXERCISE_TYPE_BASKETBALL -> Kind(15, "Basket", legs = true)
+        ExerciseSessionRecord.EXERCISE_TYPE_TENNIS -> Kind(14, "Tennis", legs = true)
+        ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING, ExerciseSessionRecord.EXERCISE_TYPE_WEIGHTLIFTING -> Kind(12, "Pesi")
+        else -> Kind(12, "Allenamento")
     }
 
     /** Passi e calorie di oggi: servono a chi non ha l'orologio, o mentre è scarico. */
@@ -122,6 +124,15 @@ class Health(private val context: Context) {
         if (WRITE_WATER in granted()) client.deleteRecords(HydrationRecord::class, emptyList(), listOf(water(at)))
     }
 
+    /** Toglie una sessione cancellata, con il suo battito. */
+    suspend fun erase(startedAt: Long) {
+        val granted = granted()
+        if (WRITE_EXERCISE in granted) client.deleteRecords(ExerciseSessionRecord::class, emptyList(), listOf(exercise(startedAt)))
+        if (WRITE_HEART in granted) client.deleteRecords(HeartRateRecord::class, emptyList(), listOf(beats(startedAt)))
+    }
+
+    private fun exercise(startedAt: Long) = "fulcro-$startedAt"
+    private fun beats(startedAt: Long) = "fulcro-battito-$startedAt"
     private fun water(at: Long) = "fulcro-acqua-$at"
 
     private fun asleep(s: SleepSessionRecord): Long {
@@ -152,14 +163,14 @@ class Health(private val context: Context) {
         val offset = ZoneId.systemDefault().rules.getOffset(start)
         // L'allenamento lo registra il telefono; dall'orologio arriva solo il battito.
         val phone = Device(type = Device.TYPE_PHONE, manufacturer = Build.MANUFACTURER, model = Build.MODEL)
-        val meta = Metadata.activelyRecorded(phone, clientRecordId = "fulcro-${session.startedAt}")
+        val meta = Metadata.activelyRecorded(phone, clientRecordId = exercise(session.startedAt))
         val records = mutableListOf<Record>(
             ExerciseSessionRecord(start, offset, end, offset, meta, ExerciseSessionRecord.EXERCISE_TYPE_CALISTHENICS, "Fulcro"),
         )
         val beats = session.heart.filter { it.at in session.startedAt until session.endedAt }
         if (WRITE_HEART in granted && beats.isNotEmpty()) records += HeartRateRecord(
             start, offset, end, offset, beats.map { HeartRateRecord.Sample(Instant.ofEpochMilli(it.at), it.bpm.toLong()) },
-            Metadata.activelyRecorded(Device(type = Device.TYPE_WATCH), clientRecordId = "fulcro-battito-${session.startedAt}"),
+            Metadata.activelyRecorded(Device(type = Device.TYPE_WATCH), clientRecordId = beats(session.startedAt)),
         )
         client.insertRecords(records)
         return true

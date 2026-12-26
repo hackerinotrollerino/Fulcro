@@ -191,6 +191,13 @@ class ScrollTest {
     @Test fun `prima di dormire si propone solo di dormire`() =
         assertEquals(InsteadKind.DORMI, Scroll.instead(AppData(), day.atTime(23, 30), rome).kind)
 
+    @Test fun `di notte fonda non manca poco a quando ti addormenti`() {
+        fun text(d: AppData, hour: Int, minute: Int = 0) = Scroll.instead(d, day.atTime(hour, minute), rome).text
+        assertTrue("Manca poco" in text(AppData(), 22, 45)); for (h in listOf(0, 3, 4)) assertTrue("dormi già" in text(AppData(), h, 30))
+        val owl = AppData(health = (0L..5L).map { DayHealth(day.minusDays(it), 450, bed = 60) })
+        assertTrue("chi va a letto all'una", "Manca poco" in text(owl, 0, 30) && "dormi già" in text(owl, 1, 30))
+    }
+
     @Test fun `la sessione si propone finché non è fatta e mai a chi sta male`() {
         fun kinds(d: AppData) = (0..11).map { Scroll.instead(d.copy(scrolls = mapOf(day to ScrollDay(left = it))), noon, rome).kind }.toSet()
         assertTrue(InsteadKind.ALLENATI in kinds(AppData()))

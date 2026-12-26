@@ -17,6 +17,10 @@ object Wire {
     const val ACQUA = "/fulcro/acqua"
     /** Dall'orologio: una bevuta, con l'ora in fondo al percorso. Il telefono la segna e la toglie. */
     const val BEVUTO = "/fulcro/bevuto"
+    /** Dentro il percorso di una bevuta che nessuno ha segnato. Sta nel mezzo, così un telefono non aggiornato la legge come tutte le altre. */
+    private const val DA_SOLA = "$BEVUTO/auto"
+    /** Dall'orologio: l'ultimo avviso dato al polso e quando è stato rimandato. Quello del telefono viaggia dentro la giornata. */
+    const val AVVISO = "/fulcro/avviso"
     /** Dall'orologio: passi, calorie e risveglio di oggi. */
     const val GIORNATA = "/fulcro/giornata"
     /** Dall'orologio, durante la sessione: le calorie bruciate finora. */
@@ -47,12 +51,14 @@ object Wire {
         ?.takeIf { (it.steps ?: 0) in 0..200_000 && (it.kcal ?: 0) in 0..20_000 }
     fun decodeCalories(bytes: ByteArray): Int? = bytes.decodeToString().toIntOrNull()?.takeIf { it in 1..5000 }
     /** Il percorso di una bevuta e il suo contrario. */
-    fun path(drink: Drink) = "$BEVUTO/${drink.at}"
+    fun path(drink: Drink) = "${if (drink.auto) DA_SOLA else BEVUTO}/${drink.at}"
     fun encode(drink: Drink): ByteArray = drink.ml.toString().encodeToByteArray()
     fun decodeDrink(path: String?, bytes: ByteArray?): Drink? {
         val at = path?.takeIf { it.startsWith("$BEVUTO/") }?.substringAfterLast('/')?.toLongOrNull() ?: return null
-        return Drink(at, bytes?.decodeToString()?.toIntOrNull()?.takeIf { it in 1..3000 } ?: return null)
+        return Drink(at, bytes?.decodeToString()?.toIntOrNull()?.takeIf { it in 1..3000 } ?: return null, path.startsWith("$DA_SOLA/"))
     }
+    fun encode(ring: Ring): ByteArray = json.encodeToString(Ring.serializer(), ring).encodeToByteArray()
+    fun decodeRing(bytes: ByteArray): Ring? = runCatching { json.decodeFromString(Ring.serializer(), bytes.decodeToString()) }.getOrNull()?.takeIf { it.at > 0 }
     fun encode(command: Command): ByteArray = command.name.encodeToByteArray()
     fun decodeCommand(bytes: ByteArray): Command? = Command.entries.find { it.name == bytes.decodeToString() }
 }

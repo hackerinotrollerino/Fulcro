@@ -37,7 +37,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,7 +50,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.health.connect.client.PermissionController
 import io.github.hackerinotrollerino.fulcro.AppModel
 import io.github.hackerinotrollerino.fulcro.avvisi.WaterNudges
 import io.github.hackerinotrollerino.fulcro.core.AppData
@@ -68,7 +66,6 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 private val hour = DateTimeFormatter.ofPattern("H:mm", Locale.ITALIAN)
 private val glasses = listOf(150, 200, 250, 330, 500)
@@ -104,6 +101,22 @@ fun WaterCard(model: AppModel, onOpen: () -> Unit) {
     }
 }
 
+/** Per chi non risponde da giorni: forse beve e non lo segna, forse gli avvisi non li vuole. Si chiede una volta sola. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun WaterAsk(model: AppModel) = Panel(color = MaterialTheme.colorScheme.secondaryContainer) {
+    val ink = MaterialTheme.colorScheme.onSecondaryContainer
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Bevi ma non lo segni?", style = MaterialTheme.typography.titleLargeEmphasized)
+        Note("Da qualche giorno gli avvisi restano senza risposta. Posso segnare io: se non rispondi, dopo 20 minuti conto un bicchiere.")
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+        BigButton("Sì, segna tu", height = ButtonDefaults.MinHeight) { model.water { it.copy(auto = true) }; model.hide(Water.ASK) }
+        TextButton({ model.water { it.copy(on = false) }; model.hide(Water.ASK) }) { Text("Preferisco senza avvisi", color = ink) }
+        TextButton({ model.hide(Water.ASK) }) { Text("Va bene così", color = ink) }
+    }
+}
+
 @Composable
 fun WaterScreen(model: AppModel, padding: PaddingValues, areas: @Composable () -> Unit, onSettings: () -> Unit) {
     val d = model.data
@@ -116,6 +129,7 @@ fun WaterScreen(model: AppModel, padding: PaddingValues, areas: @Composable () -
     var other by remember { mutableStateOf(false) }
     var how by remember { mutableStateOf(false) }
     var beside by remember { mutableStateOf(false) }
+    val ask = askToNotify(model)
     Page("Cura", padding) {
         item("aree") { areas() }
         item("oggi") {
@@ -125,13 +139,17 @@ fun WaterScreen(model: AppModel, padding: PaddingValues, areas: @Composable () -
                     Text(plan.mood(now), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.titleLargeEmphasized, textAlign = TextAlign.Center)
                     val next = remember(plan, now) { WaterNudges.next(context, plan, now) }
                     val tomorrow = next != null && Instant.ofEpochMilli(next).atZone(ZoneId.systemDefault()).toLocalDate() > today
-                    Note(when {
+                    // Senza permesso il prossimo avviso non arriverebbe mai: invece di prometterlo si chiede.
+                    if (d.water.on && !Water.paused(d) && !plan.tooFast(now) && model.mute) {
+                        Note("Per avvisarti mi serve il permesso delle notifiche.", align = TextAlign.Center)
+                        SmallButton("Consenti", onClick = ask)
+                    } else Note(when {
                         Water.paused(d) -> "Hai segnalato gambe gonfie: gli avvisi sono in pausa. Chiedi al medico anche quanto bere."
                         !d.water.on || next == null -> "Gli avvisi sono spenti."
                         plan.tooFast(now) -> "Più di un litro in un'ora è troppo: il corpo fatica a smaltirlo."
                         // Finita la giornata non si rincorre niente.
                         tomorrow && plan.drunk(today) < plan.goal -> "Gli avvisi di oggi sono finiti: bevi solo se hai sete, e dormirai meglio."
-                        else -> (if (plan.pace(now) - plan.drunk(today) > plan.glass) "Recupera con calma. " else "") + "Prossimo avviso ${if (tomorrow) "domani " else ""}alle ${time(next)}${if (model.guard == Guard.OROLOGIO) ", al polso" else ""}."
+                        else -> (if (plan.pace(now) - plan.drunk(today) > plan.glass) "Recupera con calma. " else "") + "Prossimo avviso ${if (tomorrow) "domani " else ""}alle ${time(next)}${if (model.guard == Guard.OROLOGIO || !model.nudged) ", al polso" else ""}."
                     }, align = TextAlign.Center)
                     Pour(d, model::drink, model::undrink) { other = true }
                 }
@@ -241,7 +259,7 @@ private fun Why(d: AppData, today: LocalDate, total: Int, onHot: (Boolean) -> Un
             d.water.sex == null && Water.kilos(d) == null -> "Un valore medio."
             else -> "Per ${listOfNotNull(d.water.sex?.label?.lowercase(), Water.kilos(d)?.let { "$it chili" }).joinToString(", ")}."
         }, Segni.Bicchiere, Tint.TWO, trailing = { Text(Water.amount(goal.base), style = MaterialTheme.typography.titleMediumEmphasized, color = MaterialTheme.colorScheme.onSurface) })
-        row("Allenamento", if (sweat.isEmpty()) "Dopo una sessione sale da solo." else sweat.joinToString(". ", postfix = ".") { s -> "${s.name ?: "Fulcro"}, ${n(s.minutes, "minuto", "minuti")}: circa ${(s.ml + 5) / 10 * 10} ml di sudore" },
+        row("Allenamento", if (sweat.isEmpty()) "Dopo una sessione sale da solo." else sweat.joinToString(". ", postfix = ".") { s -> "${s.name ?: "Fulcro"}, ${n(s.minutes, "minuto", "minuti")}: circa ${Water.about(s.ml)} ml di sudore" },
             Segni.Manubrio, Tint.ONE, trailing = part(goal.effort))
         val seen = listOfNotNull(move?.steps?.let { "${thousands(it)} passi" }, move?.kcal?.let { "${thousands(it)} calorie" }).joinToString(" e ")
         row("Movimento", if (seen.isEmpty()) "Passi e calorie arrivano dall'orologio." else if (goal.move > 0) "$seen: più del solito." else "$seen finora: è già compreso.", Segni.Tendenza, Tint.THREE, trailing = part(goal.move))
@@ -304,8 +322,7 @@ fun WaterSettingsScreen(model: AppModel, onBack: () -> Unit) {
     val w = d.water
     val today = model.today
     val ask = askToNotify(model)
-    val scope = rememberCoroutineScope()
-    val link = rememberAsk(PermissionController.createRequestPermissionResultContract()) { scope.launch { model.syncHealth() } }
+    val link = askForHealth(model)
     var weighing by remember { mutableStateOf(false) }
     var aiming by remember { mutableStateOf(false) }
     /** Quale ora si sta scegliendo: vero la prima, falso l'ultima. */
@@ -327,7 +344,8 @@ fun WaterSettingsScreen(model: AppModel, onBack: () -> Unit) {
                     if (!model.nudged) row("Serve un permesso", "Le notifiche di Fulcro sul telefono sono spente.", Segni.Campana, Tint.ALERT) { SmallButton("Permetti", onClick = ask) }
                     row("Il primo", if (w.from != null) "Scelto da te." else if (d.moves[today]?.woke != null) "L'ora del tuo risveglio di oggi." else "Quando ti svegli di solito.", Segni.Sole, Tint.THREE, { picking = true }) { value(clock(from).format(hour)) }
                     row("L'ultimo", if (w.to != null) "Scelto da te." else "Due ore prima di dormire, per non alzarti di notte.", Segni.Sonno, Tint.THREE, { picking = false }) { value(clock(to).format(hour)) }
-                    toggle("Segna da solo", "Se non rispondi a un avviso, dopo 20 minuti lo conto come bevuto. Comodo, ma ricordati di bere davvero.", Segni.Fatto, Tint.TWO, w.auto) { on -> model.water { it.copy(auto = on) } }
+                    if (model.mute) toggle("Segna da solo", "Spento finché mancano le notifiche: se un avviso non si vede, non posso dire che hai bevuto.", Segni.Fatto, Tint.TWO, false) { ask() }
+                    else toggle("Segna da solo", "Se non rispondi a un avviso, dopo 20 minuti lo conto come bevuto. Comodo, ma ricordati di bere davvero.", Segni.Fatto, Tint.TWO, w.auto) { on -> model.water { it.copy(auto = on) } }
                     toggle("Sorsi durante la sessione", "Nei recuperi, ogni 12 minuti circa.", Segni.Manubrio, Tint.ONE, w.sips) { on -> model.water { it.copy(sips = on) } }
                 }
             }
@@ -350,7 +368,7 @@ fun WaterSettingsScreen(model: AppModel, onBack: () -> Unit) {
             val linked = model.healthGranted.containsAll(Health.WATER)
             Group("Connessione Salute") {
                 row(if (linked) "Collegata" else "Collega peso e movimento", if (linked) "Legge peso, passi, calorie e allenamenti delle altre app. Scrive quello che bevi." else "Peso, passi, calorie e allenamenti fatti con altre app entrano nel conto da soli.", Segni.Battito, Tint.THREE) {
-                    if (linked) Icon(Segni.Fatto, "Collegata", tint = MaterialTheme.colorScheme.primary) else SmallButton("Collega") { link(Health.PERMISSIONS) }
+                    if (linked) Icon(Segni.Fatto, "Collegata", tint = MaterialTheme.colorScheme.primary) else SmallButton("Collega", onClick = link)
                 }
             }
         }
@@ -389,7 +407,7 @@ fun Refill(model: AppModel, startedAt: Long) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
             DrunkDial(drunk, goal, 72.dp, lively = true)
             Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
-                Text("Hai sudato circa ${sweat.ml / 50 * 50} ml", style = MaterialTheme.typography.titleMediumEmphasized)
+                Text("Hai sudato circa ${Water.about(sweat.ml)} ml", style = MaterialTheme.typography.titleMediumEmphasized)
                 Note(if (drunk >= goal) "L'obiettivo di oggi è già raggiunto: bevi se hai sete." else if (done) "Bene così. Il resto con calma, ti avviso io." else "Oggi l'obiettivo sale a ${Water.amount(goal)}. Comincia con un bicchiere.")
             }
         }

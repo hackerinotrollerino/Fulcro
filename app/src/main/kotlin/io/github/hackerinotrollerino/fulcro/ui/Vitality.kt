@@ -99,7 +99,7 @@ fun HealthRing(value: Int, size: Dp, modifier: Modifier = Modifier, from: Int = 
     Box(modifier.size(size).clearAndSetSemantics { contentDescription = "Salute $value su 100" }, Alignment.Center) {
         CircularWavyProgressIndicator({ shown.value.coerceIn(0f, 100f) / 100f }, Modifier.size(size), MaterialTheme.colorScheme.primary, trough, stroke, stroke,
             gapSize = size * 0.05f, amplitude = { if (it <= 0.02f || it >= 0.99f) 0f else 1f }, wavelength = size * 0.24f, waveSpeed = 0.dp)
-        Text("${shown.value.roundToInt()}", style = figures((size.value * 0.34f).roundToInt()), color = MaterialTheme.colorScheme.onSurface)
+        Text("${shown.value.roundToInt()}", style = figures(size * 0.34f), maxLines = 1, softWrap = false, color = MaterialTheme.colorScheme.onSurface)
     }
 }
 
@@ -119,7 +119,7 @@ fun HealthCard(d: AppData, today: LocalDate, onOpen: () -> Unit) {
             }
             Icon(Segni.Avanti, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        WeekStrip(today, remember(d.sessions) { d.sessions.filter { it.counts }.map { it.date }.toSet() })
+        WeekStrip(today, remember(v) { v.days.filter { it.kind == Vitality.Kind.ALLENATO }.map { it.date }.toSet() })
         if (v.run >= 2 || v.weeks >= 2) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (v.run >= 2) Tag("${v.run} giorni di fila", Segni.Fiamma, MaterialTheme.colorScheme.tertiaryContainer)
             if (v.weeks >= 2) Tag("${v.weeks} settimane di fila", Segni.Settimana)
@@ -154,7 +154,7 @@ fun HealthScreen(d: AppData, today: LocalDate, onBack: () -> Unit) {
         val recent = v.days.takeLast(90)
         if (recent.size >= 3) item("andamento") {
             Panel(title = "Come è cambiata") {
-                LineChart(recent.map { Point((it.date.toEpochDay() - recent.first().date.toEpochDay()).toFloat(), it.value.toDouble(), it.date.format(shortDay)) }, { "%.0f".format(it) })
+                LineChart(recent.map { Point((it.date.toEpochDay() - recent.first().date.toEpochDay()).toFloat(), it.value.toDouble(), it.date.format(shortDay)) }, { "%.0f".format(it) }, range = 0.0..100.0)
             }
         }
         item("prossimi") {
@@ -186,6 +186,7 @@ fun HealthScreen(d: AppData, today: LocalDate, onBack: () -> Unit) {
             Group("Come funziona") {
                 row("Sale quando ti alleni", "Ogni giorno, fino a 100. Più lavori, più sale: una sessione dura vale anche il triplo di una leggera.", Segni.Tendenza, Tint.ONE)
                 row("Conta il lavoro fatto", "I minuti di esercizio, quanto è duro e quanto ti è costato. Oltre quello che chiede il programma non sale di più.", Segni.Sforzo, Tint.THREE)
+                row("Vale anche quello che fai altrove", "Una corsa o una pedalata di almeno 20 minuti, se Connessione Salute la racconta a Fulcro.", Segni.Battito, Tint.TWO)
                 row("Scende se salti", "Di 2 il primo giorno, di 4 il secondo, poi di 6 al giorno.", Segni.Settimana, Tint.TWO)
                 row("Il riposo si guadagna", "Con ${Vitality.REST_EARNED} allenamenti negli ultimi 6 giorni, un giorno senza non toglie niente.", Segni.Sonno, Tint.THREE)
                 row("Se non stai bene si ferma", "Quando segnali un malessere o hai recuperato poco non scende.", Segni.Malessere, Tint.ALERT)
@@ -252,7 +253,7 @@ private val Goal.Family.look @Composable get() = when (this) {
 fun Badge(g: Goal, size: Dp, modifier: Modifier = Modifier, on: Color? = null) {
     val (shape, tint) = g.family.look
     Box(modifier.size(size).clip(shape.toShape()).background(on ?: if (g.done) tint.container else trough).clearAndSetSemantics { }, Alignment.Center) {
-        Text("${g.need}", style = figures((size.value * 0.32f).roundToInt()), color = if (g.done) tint.ink else MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("${g.need}", style = figures(size * 0.32f), maxLines = 1, softWrap = false, color = if (g.done) tint.ink else MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

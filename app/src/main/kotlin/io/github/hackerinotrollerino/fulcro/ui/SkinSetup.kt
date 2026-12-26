@@ -11,6 +11,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -24,11 +26,15 @@ import io.github.hackerinotrollerino.fulcro.core.SkinNeed
 import io.github.hackerinotrollerino.fulcro.core.SkinSettings
 import io.github.hackerinotrollerino.fulcro.core.SkinType
 import java.time.LocalDate
+import kotlinx.serialization.json.Json
 
 /** Una scelta fra righe intere, quando le risposte sono frasi. */
 private fun <T> GroupScope.pick(options: List<T>, chosen: T?, title: (T) -> String, onPick: (T) -> Unit) {
     for (o in options) custom({ RadioButton(o == chosen, null) }, null, { onPick(o) }, null, on = o == chosen) { Text(title(o), style = MaterialTheme.typography.titleMedium) }
 }
+
+/** Le risposte date finora, se Android chiude l'app a metà del questionario. */
+private val answers = Saver<SkinSettings, String>({ Json.encodeToString(SkinSettings.serializer(), it) }, { runCatching { Json.decodeFromString(SkinSettings.serializer(), it) }.getOrNull() })
 
 /** Le domande sulla pelle. La prima volta creano la routine; dopo, ogni risposta vale subito. */
 @Composable
@@ -36,8 +42,8 @@ fun SkinSetupScreen(model: AppModel, today: LocalDate, onReady: () -> Unit, onBa
     UprightOnly()
     val ready = Skin.ready(model.data)
     // All'uscita la schermata resta visibile un attimo: se era la prima volta non deve trasformarsi in quella delle impostazioni.
-    val first = remember { !ready }
-    var draft by remember { mutableStateOf(SkinSettings()) }
+    val first = rememberSaveable { !ready }
+    var draft by rememberSaveable(stateSaver = answers) { mutableStateOf(SkinSettings()) }
     val s = if (first) draft else model.data.skin
     fun set(change: (SkinSettings) -> SkinSettings) { if (first) draft = change(draft) else model.skin(change) }
     val ask = askToNotify(model)

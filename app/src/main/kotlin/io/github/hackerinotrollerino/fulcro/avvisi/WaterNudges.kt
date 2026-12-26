@@ -18,6 +18,7 @@ import io.github.hackerinotrollerino.fulcro.MainActivity
 import io.github.hackerinotrollerino.fulcro.R
 import io.github.hackerinotrollerino.fulcro.core.AppData
 import io.github.hackerinotrollerino.fulcro.core.Drink
+import io.github.hackerinotrollerino.fulcro.core.Ring
 import io.github.hackerinotrollerino.fulcro.core.Water
 import io.github.hackerinotrollerino.fulcro.core.WaterPlan
 import io.github.hackerinotrollerino.fulcro.core.drink
@@ -47,23 +48,33 @@ object WaterNudges {
     private const val TAG = "Acqua"
 
     private fun prefs(context: Context) = context.getSharedPreferences("acqua", Context.MODE_PRIVATE)
-    /** Un'ora nel futuro vuol dire che l'orologio di sistema è tornato indietro: non deve far tacere tutto fino ad allora. */
-    private fun ring(context: Context) = prefs(context).getLong("avviso", 0).takeIf { it <= System.currentTimeMillis() } ?: 0
-    private fun later(context: Context) = prefs(context).getLong("rimandato", 0).takeIf { it <= System.currentTimeMillis() + WaterPlan.LATER } ?: 0
-    /** Vero se l'ultimo avviso è comparso qui e non sull'orologio: solo allora il silenzio può valere come risposta. */
+    /** L'ultimo avviso di cui si sa, dato da qui o dall'orologio. */
+    private fun ring(context: Context): Ring = prefs(context).run { Ring(getLong("avviso", 0), getLong("rimandato", 0), getInt("fila", 0), getBoolean("visto", true)) }.sane(System.currentTimeMillis())
+    /** Vero se l'ultimo avviso è comparso qui e non sull'orologio: solo allora tocca al telefono segnare chi non risponde. */
     private fun shown(context: Context) = prefs(context).getBoolean("mostrato", false)
+    /** Vero se l'ultimo avviso è stato lasciato all'orologio, che non ha ancora confermato di averlo dato. */
+    private fun left(context: Context) = prefs(context).getBoolean("affidato", false)
+    @SuppressLint("ApplySharedPref")
+    private fun keep(context: Context, ring: Ring, shown: Boolean = shown(context), left: Boolean = false) = prefs(context).edit(commit = true) {
+        putLong("avviso", ring.at); putLong("rimandato", ring.later); putInt("fila", ring.row); putBoolean("visto", ring.seen)
+        putBoolean("mostrato", shown); putBoolean("affidato", left)
+    }
 
     fun plan(d: AppData): WaterPlan = Water.plan(d, LocalDate.now())
 
     /** Quando arriverà il prossimo avviso, da qui o dall'orologio. */
-    fun next(context: Context, plan: WaterPlan, now: Long = System.currentTimeMillis()): Long? = plan.next(now, ring(context), later(context))
+    fun next(context: Context, plan: WaterPlan, now: Long = System.currentTimeMillis()): Long? = plan.next(now, ring(context))
+
+    /** Manda all'orologio la giornata, con l'ultimo avviso dato: così non lo ripete. Di uno lasciato a lui e mai confermato non si dice niente. */
+    private fun publish(context: Context, plan: WaterPlan) = context.fulcro.water.publish(if (left(context)) plan else plan.copy(ring = ring(context)))
 
     /** I dati sono cambiati: l'orologio lo deve sapere, la sveglia si sposta e un avviso ormai inutile sparisce. */
     fun changed(context: Context, d: AppData) {
         val plan = plan(d)
-        context.fulcro.water.publish(plan)
+        publish(context, plan)
         schedule(context, plan)
-        val answered = (plan.drinks.lastOrNull()?.at ?: 0) >= ring(context)
+        val ring = ring(context)
+        val answered = (plan.drinks.lastOrNull()?.at ?: 0) >= ring.at || ring.later > ring.at
         if (answered || !plan.on || plan.goal(LocalDate.now()) <= plan.drunk(LocalDate.now())) NotificationManagerCompat.from(context).cancel(ID)
         WaterWidget.refresh(context, plan)
     }
@@ -71,7 +82,7 @@ object WaterNudges {
     private fun schedule(context: Context, plan: WaterPlan, atLeast: Long = 0) {
         val alarms = context.getSystemService(AlarmManager::class.java)
         val alarm = send(context, FIRE, 0)
-        val at = plan.wake(System.currentTimeMillis(), ring(context), later(context)) ?: return alarms.cancel(alarm)
+        val at = plan.wake(System.currentTimeMillis(), ring(context), here = shown(context)) ?: return alarms.cancel(alarm)
         Nudges.ring(alarms, maxOf(at, atLeast), alarm)
     }
 
@@ -85,18 +96,23 @@ object WaterNudges {
     internal suspend fun fire(context: Context) {
         val now = System.currentTimeMillis()
         val app = context.fulcro
-        val quiet = if (shown(context)) plan(app.diary.data).silent(now, ring(context), later(context)) else null
+        val quiet = if (shown(context)) plan(app.diary.data).silent(now, ring(context)) else null
         if (quiet != null) record(context, listOf(quiet))
         val plan = plan(app.diary.data)
         // Durante la sessione ci sono già i sorsi nei recuperi.
         if (Updater.busy) return schedule(context, plan, now + BUSY)
-        if (plan.due(now, ring(context), later(context))) {
+        if (plan.due(now, ring(context))) {
             val guard = app.water.look()
-            val before = ring(context).takeIf { shown(context) && !plan.auto && plan.missed(now, it, later(context)) } ?: 0
-            if (guard != Guard.OROLOGIO) show(context, plan, before, local = guard == Guard.LONTANO)
-            prefs(context).edit(commit = true) { putLong("avviso", now); putBoolean("mostrato", guard != Guard.OROLOGIO) }
+            // Mentre si cercava l'orologio può essere arrivato il suo avviso: allora questo non serve più.
+            val ring = ring(context)
+            if (plan.due(now, ring)) {
+                val left = guard == Guard.OROLOGIO
+                val before = ring.at.takeIf { shown(context) && ring.seen && !plan.auto && plan.missed(now, ring) } ?: 0
+                val seen = left || show(context, plan, before, local = guard == Guard.LONTANO)
+                keep(context, plan.rung(now, ring, seen), shown = !left, left = left)
+            }
         }
-        app.water.publish(plan)
+        publish(context, plan)
         schedule(context, plan)
     }
 
@@ -107,18 +123,28 @@ object WaterNudges {
     internal suspend fun takeOver(context: Context) {
         val app = context.fulcro
         val now = System.currentTimeMillis()
+        if (app.water.look() != Guard.TELEFONO || !left(context) || Updater.busy) return
         val ring = ring(context)
         val plan = plan(app.diary.data)
-        if (app.water.look() != Guard.TELEFONO || shown(context) || Updater.busy || now - ring > BUSY || !plan.on || !plan.missed(now, ring, later(context))) return
+        if (now - ring.at > BUSY || !plan.on || !plan.missed(now, ring)) return
         if (plan.drunk(LocalDate.now()) >= plan.goal(LocalDate.now())) return
-        show(context, plan, 0, local = false)
-        prefs(context).edit(commit = true) { putBoolean("mostrato", true) }
+        val seen = show(context, plan, 0, local = false)
+        keep(context, ring.copy(at = now, seen = seen), shown = true)
+        publish(context, plan)
+        schedule(context, plan)
+    }
+
+    /** L'orologio racconta il suo ultimo avviso. Prende il posto di quello che gli era stato lasciato, o di uno più vecchio dato da qui. */
+    internal fun learn(context: Context, theirs: Ring) {
+        val mine = ring(context)
+        val new = (if (left(context) && theirs.at > mine.at - BUSY) theirs else mine.merge(theirs)).sane(System.currentTimeMillis())
+        if (new != mine || left(context)) keep(context, new, shown = shown(context) && new.at == mine.at, left = left(context) && new.at == mine.at && new.at != theirs.at)
     }
 
     internal suspend fun record(context: Context, drinks: List<Drink>) {
         val app = context.fulcro
         withContext(Dispatchers.Main) {
-            app.diary.update { d -> drinks.fold(d) { all, one -> all.drink(one.at, one.ml) } }
+            app.diary.update { d -> drinks.fold(d) { all, one -> all.drink(one) } }
             app.sendWater()
         }
         app.diary.settled()
@@ -126,31 +152,39 @@ object WaterNudges {
 
     internal fun postpone(context: Context) {
         NotificationManagerCompat.from(context).cancel(ID)
-        prefs(context).edit(commit = true) { putLong("rimandato", System.currentTimeMillis() + WaterPlan.LATER) }
-        schedule(context, plan(context.fulcro.diary.data))
+        keep(context, ring(context).copy(later = System.currentTimeMillis() + WaterPlan.LATER), left = left(context))
+        val plan = plan(context.fulcro.diary.data)
+        publish(context, plan)
+        schedule(context, plan)
     }
 
-    /** [local]: l'orologio c'è ma è lontano, e avviserà da solo: la notifica non deve raggiungerlo una seconda volta quando torna. */
+    /**
+     * Dà l'avviso, e dice se è comparso davvero: con le notifiche spente o "Non disturbare" il silenzio di chi non l'ha visto non vuol dire che ha bevuto.
+     * [local]: l'orologio c'è ma è lontano, e avviserà da solo: la notifica non deve raggiungerlo una seconda volta quando torna.
+     */
     @SuppressLint("MissingPermission")
-    private fun show(context: Context, plan: WaterPlan, before: Long, local: Boolean) {
-        if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+    private fun show(context: Context, plan: WaterPlan, before: Long, local: Boolean): Boolean {
+        if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
         val now = System.currentTimeMillis()
         val call = plan.call(now)
         val text = call.text + if (plan.auto) " Se bevi non serve toccare niente." else ""
         val manager = NotificationManagerCompat.from(context)
         manager.createNotificationChannel(NotificationChannelCompat.Builder(CHANNEL, NotificationManagerCompat.IMPORTANCE_DEFAULT).setName("Quando bere").build())
-        val open = PendingIntent.getActivity(context, 9, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val open = PendingIntent.getActivity(context, 9, Intent(context, MainActivity::class.java).setAction(MainActivity.APRI_ACQUA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             .putExtra(MainActivity.ACQUA, true), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val b = NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_goccia).setColor(context.getColor(android.R.color.system_accent1_600))
             .setContentTitle(call.title).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setCategory(NotificationCompat.CATEGORY_REMINDER).setAutoCancel(true).setLocalOnly(local).setContentIntent(open)
             // Un avviso vecchio di ore non serve più a nessuno.
-            .setTimeoutAfter(((plan.next(now + 1, now) ?: 0) - now).coerceAtLeast(30 * 60_000L))
+            .setTimeoutAfter(((plan.next(now + 1, Ring(now)) ?: 0) - now).coerceAtLeast(30 * 60_000L))
             .addAction(0, "Bevuto", drunk(context, 1, call.ml))
         if (before > 0) b.addAction(0, "Bevuti 2", drunk(context, 2, call.ml, before))
         b.addAction(0, "Più tardi", send(context, LATER, 3))
         manager.notify(ID, b.build())
-        Log.i(TAG, "Avviso ${call.moment}")
+        val seen = manager.areNotificationsEnabled() && manager.getNotificationChannelCompat(CHANNEL)?.importance != NotificationManagerCompat.IMPORTANCE_NONE &&
+            manager.currentInterruptionFilter.let { it == NotificationManagerCompat.INTERRUPTION_FILTER_ALL || it == NotificationManagerCompat.INTERRUPTION_FILTER_UNKNOWN }
+        Log.i(TAG, "Avviso ${call.moment}${if (seen) "" else ", non visto"}")
+        return seen
     }
 }
 

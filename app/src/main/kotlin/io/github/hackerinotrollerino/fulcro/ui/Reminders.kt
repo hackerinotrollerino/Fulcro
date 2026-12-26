@@ -6,7 +6,10 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
@@ -20,16 +23,22 @@ import androidx.compose.material3.TimePickerDialog
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.PermissionController
 import io.github.hackerinotrollerino.fulcro.AppModel
 import io.github.hackerinotrollerino.fulcro.core.ReminderSettings
 import io.github.hackerinotrollerino.fulcro.core.Reminders
+import io.github.hackerinotrollerino.fulcro.dati.Health
 import java.time.LocalTime
+import kotlinx.coroutines.launch
 
 /** Chiede di poter mandare notifiche. Se Android non lo chiede più, apre la pagina giusta delle impostazioni. */
 @Composable
@@ -41,6 +50,28 @@ fun askToNotify(model: AppModel): () -> Unit {
         if (!given && !(context as Activity).shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) settings()
     }
     return { if (Build.VERSION.SDK_INT >= 33) ask(Manifest.permission.POST_NOTIFICATIONS) else settings() }
+}
+
+/** Chiede i permessi di Connessione Salute. Dopo due rifiuti Android non mostra più la sua finestra: allora la apre, nella pagina da cui si possono ancora dare. */
+@Composable
+fun askForHealth(model: AppModel): () -> Unit {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var before by remember { mutableStateOf(emptySet<String>()) }
+    var asked by remember { mutableLongStateOf(0L) }
+    var refusable by remember { mutableStateOf(false) }
+    // Vero dopo un solo rifiuto: Android mostrerà la finestra ancora una volta. Prima di Android 14 questi permessi non sono suoi e risponde sempre di no.
+    fun again() = Health.PERMISSIONS.any { (context as Activity).shouldShowRequestPermissionRationale(it) }
+    val ask = rememberAsk(PermissionController.createRequestPermissionResultContract()) { given ->
+        // Un no detto a voce, con la finestra davanti, si rispetta. Una risposta immediata vuol dire che la finestra non è comparsa.
+        val silent = !refusable && !again() && SystemClock.elapsedRealtime() - asked < 1500
+        if (before.containsAll(given) && silent) {
+            Toast.makeText(context, "Tocca Autorizzazioni app, poi Fulcro", Toast.LENGTH_LONG).show()
+            runCatching { context.startActivity(Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS)) }.onFailure { Log.w("Fulcro", "Connessione Salute non si apre", it) }
+        }
+        scope.launch { model.syncHealth() }
+    }
+    return { before = model.healthGranted; refusable = again(); asked = SystemClock.elapsedRealtime(); ask(Health.PERMISSIONS) }
 }
 
 /** I promemoria nel Profilo. */

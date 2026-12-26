@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.system.ErrnoException
+import android.system.OsConstants
 import android.util.Log
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -48,6 +50,7 @@ sealed interface UpdateState {
 object Updater {
     private const val BASE = "https://github.com/hackerinotrollerino/Fulcro/releases/latest/download/"
     private const val TAG = "Aggiornamenti"
+    internal const val FULL = "spazio non disponibile"
     private val lock = Mutex()
     private val current = MutableStateFlow<UpdateState>(UpdateState.Unknown)
     val state: StateFlow<UpdateState> = current
@@ -79,7 +82,7 @@ object Updater {
                 current.value = UpdateState.Checking
                 val mine = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
                 val release = Release.parse(open(BASE + "versione.json") { it.inputStream.bufferedReader().readText() })
-                    ?: throw IOException("versione.json non leggibile")
+                    ?: throw Reason("versione.json non leggibile")
                 val apk = if (watch(context)) release.watch else release.phone
                 if (apk == null || release.code <= mine.longVersionCode) {
                     context.cacheDir.listFiles { f -> f.name.endsWith(".apk") }?.forEach(File::delete)
@@ -96,18 +99,18 @@ object Updater {
                     current.value = UpdateState.Downloading(release.name)
                     val partial = File(context.cacheDir, "scarico.tmp")
                     open(BASE + apk.file) { c -> c.inputStream.use { i -> partial.outputStream().use { o -> i.copyTo(o, 1 shl 16) } } }
-                    if (Release.sha256(partial) != apk.sha256) { partial.delete(); throw IOException("file scaricato non integro") }
-                    if (!partial.renameTo(file)) throw IOException("spazio non disponibile")
+                    if (Release.sha256(partial) != apk.sha256) { partial.delete(); throw Reason("file scaricato non integro") }
+                    if (!partial.renameTo(file)) throw Reason(FULL)
                 }
                 val theirs = context.packageManager.getPackageArchiveInfo(file.path, PackageManager.GET_SIGNING_CERTIFICATES)
                 val same = theirs?.packageName == context.packageName && theirs.longVersionCode == release.code.toLong() &&
                     theirs.signingInfo?.apkContentsSigners?.toSet() == mine.signingInfo?.apkContentsSigners?.toSet()
-                if (!same) { file.delete(); throw IOException("firma diversa da quella dell'app") }
+                if (!same) { file.delete(); throw Reason("firma diversa da quella dell'app") }
                 ready = file
                 current.value = UpdateState.Ready(release.name)
             }.onFailure {
                 Log.w(TAG, "Controllo non riuscito", it)
-                current.value = UpdateState.Failed(it.message ?: "rete non disponibile")
+                current.value = UpdateState.Failed(why(it, "controllo interrotto"))
             }
         }
         Unit
@@ -144,7 +147,7 @@ object Updater {
                 }
             }.onFailure {
                 Log.w(TAG, "Installazione non riuscita", it)
-                current.value = UpdateState.Failed(it.message ?: "installazione non riuscita")
+                current.value = UpdateState.Failed(why(it, "installazione non riuscita"))
             }
         }
         Unit
@@ -155,12 +158,23 @@ object Updater {
         current.value = state
     }
 
+    /** Un motivo già scritto per chi legge. */
+    private class Reason(message: String) : IOException(message)
+
+    /** Gli errori di Android sono in inglese e parlano di indirizzi: qui si dice solo cosa manca. */
+    private fun why(e: Throwable, other: String): String = when {
+        e is Reason -> e.message!!
+        generateSequence(e) { it.cause }.any { it is ErrnoException && it.errno == OsConstants.ENOSPC } -> FULL
+        e is IOException -> "rete non disponibile"
+        else -> other
+    }
+
     private fun <T> open(url: String, read: (HttpURLConnection) -> T): T {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 15_000
         c.readTimeout = 60_000
         try {
-            if (c.responseCode != HttpURLConnection.HTTP_OK) throw IOException("il server ha risposto ${c.responseCode}")
+            if (c.responseCode != HttpURLConnection.HTTP_OK) throw Reason("il server ha risposto ${c.responseCode}")
             return read(c)
         } finally {
             c.disconnect()

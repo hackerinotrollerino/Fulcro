@@ -83,11 +83,15 @@ object Planner {
     fun tooHard(exercise: Exercise, history: List<SetRecord>): Boolean =
         lastDay(exercise.id, history).any { it.target <= exercise.dose.min && (it.done < it.target || (it.rpe ?: 0) >= 17) }
 
-    /** Una variante si apre con il livello uscito dal test o padroneggiando quella prima. */
+    /**
+     * Una variante si apre con il livello uscito dal test o padroneggiando quella prima.
+     * Se poi si rivela troppo dura, quella prima va padroneggiata di nuovo da quel giorno in poi: averla fatta bene un mese fa non basta più.
+     */
     fun unlocked(exercise: Exercise, history: List<SetRecord>, test: Map<Area, Int>): Boolean {
         val easier = exercise.easier ?: return true
-        if (mastered(easier, history)) return true
-        if (tooHard(exercise, history)) return false
+        val failed = if (tooHard(exercise, history)) lastDay(exercise.id, history).first().date else null
+        if (mastered(easier, if (failed == null) history else history.filter { it.date > failed })) return true
+        if (failed != null) return false
         val level = test[exercise.area] ?: LIVELLO_MEDIO
         return level >= when (exercise.effort) { Effort.LEGGERO -> 0; Effort.MODERATO -> 40; else -> 75 }
     }
@@ -113,11 +117,13 @@ object Planner {
         today: LocalDate, minutes: Int, limits: Limits, readiness: Readiness, history: List<SetRecord>,
         symptoms: List<SymptomRecord> = emptyList(), needs: List<AreaNeed> = Analysis.needs(history, today),
         gear: Set<Gear> = Gear.entries.toSet(), test: Map<Area, Int> = emptyMap(), avoided: Set<String> = emptySet(), swaps: Map<String, String> = emptyMap(),
+        /** Il nome dell'uscita che ha già stancato le gambe. */
+        legs: String? = null,
     ): Plan {
         Safety.blockingSymptom(symptoms)?.let { return Plan.Blocked(it) }
         val policy = Safety.policy(limits, readiness).let {
             if (it.strength && strengthRestDue(history, today)) it.copy(strength = false, notes = it.notes + "Oggi i muscoli recuperano: fiato e mobilità.") else it
-        }
+        }.let { if (legs == null) it else it.copy(notes = it.notes + "Le gambe hanno già lavorato ($legs): oggi parte alta e mobilità.") }
         val possible = Catalog.all.filter { e -> Safety.allows(e, policy) && gear.containsAll(e.gear) && e.id !in avoided }
         val usable = possible.filter { unlocked(it, history, test) }
         // Chi fa le flessioni a terra non torna a quelle al muro, ma quelle strette non cancellano le classiche.
@@ -167,7 +173,12 @@ object Planner {
         val strength = byWeakness.filter { it.isStrength }
         val rest = byWeakness.filter { it == Area.MOBILITA || it == Area.EQUILIBRIO }
         // Nei giorni di forza ogni giro tocca tutto il corpo; negli altri comandano fiato e mobilità.
-        val order = if (policy.strength) strength + Area.FIATO else listOf(Area.FIATO) + rest + strength
+        val order = when {
+            // Dopo una corsa o una pedalata gambe e fiato hanno già dato: il tempo va al resto.
+            legs != null -> strength - Area.GAMBE + Area.MOBILITA
+            policy.strength -> strength + Area.FIATO
+            else -> listOf(Area.FIATO) + rest + strength
+        }
         val most = maxOf(3, minutes * 3 / (5 * sets)) // Pochi esercizi fatti bene: cambiare posizione di continuo stanca e basta.
         var progress = true
         while (progress) {

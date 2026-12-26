@@ -10,8 +10,8 @@ App Android personale per allenarsi in casa e prendersi cura di sé: esercizi a 
 - Voce guida: esercizio, cambio lato, ultimi secondi e ritmo delle ripetizioni, senza guardare lo schermo
 - Battito dal vivo dall'orologio, collegato a ogni serie, con avviso al polso oltre un limite facoltativo
 - Andamenti: aree che hanno più bisogno, esercizi più faticosi, recupero del battito, dettaglio di ogni sessione
-- Salute da 0 a 100: sale ogni giorno in cui ti alleni, di più se la sessione è dura, scende poco alla volta quando salti, si ferma se non stai bene. Con traguardi e settimane di fila
-- Acqua: quanto bere ogni giorno in base a peso, sesso, allenamento, calorie bruciate, passi e caldo. Bicchieri distribuiti dal risveglio a due ore prima di dormire, con avviso al polso e tasto "Bevuto"
+- Salute da 0 a 100: sale ogni giorno in cui ti alleni, di più se la sessione è dura, scende poco alla volta quando salti, si ferma se non stai bene. Contano anche corsa, bici e gli allenamenti fatti con altre app. Con traguardi e settimane di fila
+- Acqua: quanto bere ogni giorno in base a peso, sesso, allenamento, calorie bruciate, passi e caldo. Bicchieri distribuiti dal risveglio a due ore prima di dormire, con avviso al polso e tasto "Bevuto". Se non rispondi gli avvisi si diradano, non aumentano
 - L'orologio avvisa da solo, anche lontano dal telefono: tace se dormi o è in carica, e si adatta a quando ti svegli davvero. Sull'orologio un widget accanto al quadrante, con il tasto per segnare un bicchiere, e un dato per il quadrante; sul telefono widget e scorciatoia
 - Pelle: una routine di pochi passi, mattina e sera, costruita su poche domande. Viso, labbra, barba e capelli. Protezione solare solo nei mesi in cui serve, un trattamento alla volta introdotto piano, e uno stop se irrita o se c'è già una cura del medico
 - Per la pelle anche una guida: cosa cercare in etichetta, le abitudini con quanto sono solide le prove, i miti, i segnali da far vedere al medico. Avviso mattina e sera, anche al polso, con il tasto "Fatto"
@@ -64,11 +64,11 @@ Dalla [release più recente](https://github.com/hackerinotrollerino/Fulcro/relea
 |---|---|
 | `core` | Regole di sicurezza, pianificatore, analisi, svolgimento della sessione, idratazione, cura della pelle, tempo su Instagram. Kotlin puro, con test |
 | `app` | App del telefono (Compose, Filament, Connessione Salute): dati, sessione e schermate. Con test |
-| `wear` | App dell'orologio (Compose per Wear OS, Health Services) |
+| `wear` | App dell'orologio (Compose per Wear OS, Health Services). Con prove delle schermate su ogni misura di quadrante |
 | `updates` | Aggiornamento automatico, comune ai due |
 | `tools/blender` | Script che costruiscono il robot, controllano ogni posizione contro i valori da manuale ed esportano i movimenti |
 
-Test: `./gradlew :core:test :app:testDebugUnitTest`. Test, lint e compilazione girano anche su GitHub a ogni push. Pubblicazione: `tools/release.sh 0.2.0 "Cosa cambia"`; le note compaiono anche nell'app dopo l'aggiornamento.
+Test: `./gradlew :core:test :app:testDebugUnitTest :wear:testDebugUnitTest`. Test, lint e compilazione girano anche su GitHub a ogni push. Pubblicazione: `tools/release.sh 0.2.0 "Cosa cambia"`; le note compaiono anche nell'app dopo l'aggiornamento.
 
 L'APK di rilascio contiene solo le librerie arm64. Per provarlo su un emulatore x86_64: `./gradlew :app:assembleRelease -Pfulcro.emulatore=1`.
 

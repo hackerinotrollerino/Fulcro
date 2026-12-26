@@ -42,6 +42,7 @@ import io.github.hackerinotrollerino.fulcro.core.WatchView
 import io.github.hackerinotrollerino.fulcro.core.Wire
 import io.github.hackerinotrollerino.fulcro.core.WristAlarm
 import io.github.hackerinotrollerino.fulcro.updates.Updater
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,8 +62,23 @@ data class WatchState(
     val alarm: Boolean = false,
     /** Premuto "Non sto bene": l'avviso compare qui anche se il telefono non risponde. */
     val symptom: Boolean = false,
+    /** Il battito è sparito mentre l'allarme era acceso: non si sa più se è sceso. */
+    val lost: Boolean = false,
+    /** Letto e capito con il telefono lontano: l'avviso si toglie, finché non ne arriva un altro. */
+    val heard: Boolean = false,
+    /** Perché il battito non c'è. Sta al posto del numero: quello che si sta facendo deve restare leggibile. */
     val problem: String? = null,
-)
+) {
+    /** Il battito, solo se è di adesso: un sensore che si ferma lascia scritto l'ultimo numero. Vale per lo schermo, acceso o in ambiente, e per l'allarme. */
+    fun fresh(now: Long): Int? = bpm?.takeIf { now - bpmAt < FRESH }
+
+    /** Lo schermo rosso. */
+    val stop get() = symptom || (alarm || view?.phase == Phase.FERMO) && !heard
+    /** Il telefono non si fa sentire: di solito rimanda lo stato ogni pochi secondi. */
+    fun alone(now: Long) = view != null && now - viewAt > 15_000
+
+    companion object { const val FRESH = 15_000L }
+}
 
 /**
  * Legge il battito per tutta la sessione, anche a schermo spento, e lo manda al telefono.
@@ -76,6 +92,9 @@ class HeartService : LifecycleService() {
     private var wrist = WristAlarm(null)
     private var limit: Int? = null
     private var started = false
+    /** Vero se la misura in corso è la nostra: il sensore può averlo un'altra app. */
+    private var reading = false
+    private var seeking: Job? = null
     /** Le calorie dette per ultime al telefono. */
     private var burnt = 0
     /** L'ultima richiesta di avvio: se ne arriva una mentre si sta chiudendo, si riparte. */
@@ -97,9 +116,10 @@ class HeartService : LifecycleService() {
                 .map { it.value.toInt() to it.timeDurationFromBoot.toMillis().coerceIn(now - 60_000, now) }.sortedBy { it.second }
                 .takeIf { it.isNotEmpty() }?.let(::beats)
             update.latestMetrics.getData(DataType.CALORIES_TOTAL)?.total?.toInt()?.takeIf { it > 0 && it != burnt }?.let { burnt = it; send(Wire.CALORIE, Wire.encode(it)); if (BuildConfig.DEBUG) Log.d(TAG, "Calorie $it") }
-            if (update.exerciseStateInfo.state.isEnded && started) {
-                started = false
-                current.update { it.copy(problem = "Un'altra app ha preso il sensore") }
+            if (update.exerciseStateInfo.state.isEnded && reading) {
+                reading = false
+                current.update { it.copy(problem = "Un'altra app usa il sensore") }
+                seek()
             }
         }
         override fun onLapSummaryReceived(lapSummary: ExerciseLapSummary) = Unit
@@ -135,7 +155,7 @@ class HeartService : LifecycleService() {
                     .await().nodes.let { n -> n.firstOrNull { it.isNearby } ?: n.firstOrNull() }?.id
             }.onFailure { Log.i(TAG, "Telefono non raggiungibile: ${it.message}") }
         }
-        lifecycleScope.launch { measure() }
+        seek()
         patience?.cancel()
         patience = lifecycleScope.launch {
             // Senza notizie dal telefono per mezz'ora la sessione e' finita male: non consumare batteria.
@@ -148,20 +168,29 @@ class HeartService : LifecycleService() {
 
     private var begun = 0L
 
+    /** Prova a leggere il battito finché un'altra app non lascia libero il sensore: chi chiude l'altro allenamento non deve fare altro. */
+    private fun seek() {
+        seeking?.cancel()
+        seeking = lifecycleScope.launch { while (busy()) delay(AGAIN) }
+    }
+
+    /** Fa partire la misura. Vero se il sensore è occupato, e bisogna riprovare. */
+    private suspend fun busy(): Boolean = try { measure() } catch (e: CancellationException) { throw e } catch (e: Exception) { reading = false; fail(e); false }
+
     /** La costante che dice "un'altra app sta già misurando" è pubblica nella documentazione e riservata nella libreria: non c'è altro modo di leggerla. */
     @SuppressLint("RestrictedApi")
-    private suspend fun measure() = runCatching {
+    private suspend fun measure(): Boolean {
         val info = exercise.getCurrentExerciseInfoAsync().await()
         if (info.exerciseTrackedStatus == ExerciseTrackedStatus.OTHER_APP_IN_PROGRESS) {
-            current.update { it.copy(problem = "Chiudi l'altro allenamento in corso") }
-            return@runCatching
+            current.update { it.copy(problem = "Chiudi l'altro allenamento") }
+            return true
         }
         val all = exercise.getCapabilitiesAsync().await()
         val type = listOf(ExerciseType.CALISTHENICS, ExerciseType.WORKOUT).first { it in all.supportedExerciseTypes }
         val can = all.getExerciseTypeCapabilities(type)
         if (DataType.HEART_RATE_BPM !in can.supportedDataTypes) {
-            current.update { it.copy(problem = "Sensore del battito non disponibile") }
-            return@runCatching
+            current.update { it.copy(problem = "Sensore non disponibile") }
+            return false
         }
         exercise.setUpdateCallback(callback)
         // A schermo spento i dati arriverebbero a blocchi: per l'allarme servono subito.
@@ -169,11 +198,14 @@ class HeartService : LifecycleService() {
         fun config(types: Set<DataType<*, *>>) = ExerciseConfig.builder(type).setDataTypes(types).setIsAutoPauseAndResumeEnabled(false).setIsGpsEnabled(false)
             .apply { if (quick.isNotEmpty()) setBatchingModeOverrides(quick) }.build()
         val heart = setOf(DataType.HEART_RATE_BPM)
+        // Da qui in poi, se si chiude, la misura va fermata anche se non ha ancora risposto.
+        reading = true
         // Le calorie sono un di più: se per qualche motivo non si possono avere, il battito parte lo stesso.
         runCatching { exercise.startExerciseAsync(config(heart + listOf(DataType.CALORIES_TOTAL).filter { it in can.supportedDataTypes })).await() }
-            .onFailure { Log.w(TAG, "Senza calorie", it); exercise.startExerciseAsync(config(heart)).await() }
-        Unit
-    }.onFailure(::fail)
+            .onFailure { if (it is CancellationException) throw it; Log.w(TAG, "Senza calorie", it); exercise.startExerciseAsync(config(heart)).await() }
+        current.update { it.copy(problem = null) }
+        return false
+    }
 
     private fun fail(e: Throwable) {
         Log.e(TAG, "Battito non disponibile", e)
@@ -184,9 +216,11 @@ class HeartService : LifecycleService() {
     private fun beats(beats: List<Pair<Int, Long>>) {
         for ((bpm, at) in beats) {
             val was = wrist.active
+            val lost = current.value.lost
             val active = wrist.sample(at, bpm)
-            current.update { it.copy(bpm = bpm, bpmAt = at, alarm = active, problem = null) }
-            if (active && !was) alarm()
+            current.update { it.copy(bpm = bpm, bpmAt = at, alarm = active, lost = false, problem = null) }
+            // Anche se era sparito a metà di un allarme e torna ancora troppo alto.
+            if (active && (!was || (lost && bpm > (limit ?: Int.MAX_VALUE)))) alarm()
         }
         val now = SystemClock.elapsedRealtime()
         send(Wire.BATTITI, Wire.encode(beats.map { (bpm, at) -> bpm to now - at }))
@@ -196,10 +230,20 @@ class HeartService : LifecycleService() {
 
     private fun alarm() {
         buzzing?.cancel()
+        current.update { it.copy(heard = false) }
         buzzing = lifecycleScope.launch {
             // Insiste finche' il battito resta sopra il limite: prima fitto, poi ogni 8 secondi.
             var times = 0
-            while (times < 5 || (current.value.alarm && (current.value.bpm ?: 0) > (limit ?: Int.MAX_VALUE))) {
+            while (true) {
+                val s = current.value
+                val bpm = s.fresh(SystemClock.elapsedRealtime())
+                if (s.alarm && bpm == null) {
+                    // Un allarme che suona a vuoto insegna a ignorarlo: lo dice una volta, in modo diverso, e tace.
+                    current.update { it.copy(lost = true) }
+                    buzz(longArrayOf(0, 900, 400, 900), VibrationAttributes.USAGE_ALARM)
+                    break
+                }
+                if (times >= 5 && !(s.alarm && (bpm ?: 0) > (limit ?: Int.MAX_VALUE))) break
                 buzz(longArrayOf(0, 400, 150, 400), VibrationAttributes.USAGE_ALARM)
                 delay(if (++times < 5) 2_500 else 8_000)
             }
@@ -214,7 +258,7 @@ class HeartService : LifecycleService() {
         if (view.limit != limit) { limit = view.limit; wrist = WristAlarm(limit) }
         val old = current.value.view
         if (old?.phase == Phase.FERMO && view.phase != Phase.FERMO) { wrist.release(); buzzing?.cancel() }
-        current.update { it.copy(view = view, viewAt = SystemClock.elapsedRealtime(), alarm = wrist.active) }
+        current.update { it.copy(view = view, viewAt = SystemClock.elapsedRealtime(), alarm = wrist.active, lost = it.lost && wrist.active, heard = false) }
         // Nelle serie a tempo cambia il testo anche dentro la fase: "Via" e "Cambia lato" si sentono al polso.
         val changed = old != null && (old.phase != view.phase || (view.phase == Phase.SERIE && view.totalMs != null && old.detail != view.detail && old.action == view.action))
         if (changed) when (view.phase) {
@@ -236,11 +280,21 @@ class HeartService : LifecycleService() {
         send(Wire.COMANDO, Wire.encode(c))
     }
 
+    /** "Ho capito", con il telefono lontano: smette di vibrare e toglie il rosso. Se il battito torna troppo alto si ricomincia da capo. */
+    private fun calm() {
+        buzzing?.cancel()
+        wrist.release()
+        current.update { it.copy(alarm = false, lost = false, heard = true) }
+    }
+
     private fun finish() {
         buzzing?.cancel()
+        seeking?.cancel()
         val mine = latest
         lifecycleScope.launch {
-            if (started) runCatching { exercise.endExerciseAsync().await() }.onFailure { Log.w(TAG, "Chiusura non riuscita", it) }
+            val ours = reading
+            reading = false
+            if (ours) runCatching { exercise.endExerciseAsync().await() }.onFailure { Log.w(TAG, "Chiusura non riuscita", it) }
             started = false
             // Una sessione nuova partita proprio adesso resterebbe senza battito.
             if (latest != mine) begin() else stopSelf()
@@ -274,6 +328,8 @@ class HeartService : LifecycleService() {
         private const val TAG = "Battito"
         private const val CHANNEL = "sessione"
         private const val STOP = "ferma"
+        /** Ogni quanto si riprova se il sensore è occupato. */
+        private const val AGAIN = 8_000L
         private val current = MutableStateFlow(WatchState())
         val state: StateFlow<WatchState> = current
         private var instance: HeartService? = null
@@ -281,6 +337,7 @@ class HeartService : LifecycleService() {
         fun start(context: Context) = ContextCompat.startForegroundService(context, Intent(context, HeartService::class.java))
         fun stop(context: Context) { if (state.value.running) context.startService(Intent(context, HeartService::class.java).setAction(STOP)) }
         fun send(c: Command) { instance?.command(c) }
+        fun calm() { instance?.calm() }
         fun closeSymptom() = current.update { it.copy(symptom = false) }
 
         /** Solo nella versione di prova: battito e messaggi del telefono finti, da adb. */

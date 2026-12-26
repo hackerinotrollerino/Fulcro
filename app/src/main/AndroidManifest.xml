@@ -173,6 +173,7 @@
                 <data android:host="*" />
                 <data android:pathPrefix="/fulcro/bevuto" />
                 <data android:pathPrefix="/fulcro/giornata" />
+                <data android:pathPrefix="/fulcro/avviso" />
             </intent-filter>
             <!-- L'orologio dice se può avvisare da solo o se tocca al telefono. -->
             <intent-filter>

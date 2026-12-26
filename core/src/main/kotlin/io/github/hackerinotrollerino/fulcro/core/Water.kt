@@ -5,14 +5,19 @@ package io.github.hackerinotrollerino.fulcro.core
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.UseSerializers
 
-/** Quello che hai bevuto in una volta. [at] sono millisecondi dall'epoca e fa anche da nome: se telefono e orologio lo raccontano entrambi, conta una volta sola. */
+/**
+ * Quello che hai bevuto in una volta. [at] sono millisecondi dall'epoca e fa anche da nome: se telefono e orologio lo raccontano entrambi, conta una volta sola.
+ * [auto]: nessuno l'ha segnato, è un avviso rimasto senza risposta e dato per bevuto.
+ */
 @Serializable
-data class Drink(val at: Long, val ml: Int)
+data class Drink(val at: Long, val ml: Int, val auto: Boolean = false)
 
 /** Serve solo a scegliere il valore di partenza. [ml]: quanto bere in una giornata normale; [kilos]: il peso a cui si riferisce. */
 enum class Sex(val label: String, internal val ml: Int, internal val kilos: Int) { DONNA("Donna", 1600, 60), UOMO("Uomo", 2000, 70) }
@@ -27,7 +32,10 @@ enum class Shade(val label: String, val advice: String, val extra: Int) {
 
 /** Un allenamento registrato da un'altra app. [rpe]: quanto fa sudare, sulla stessa scala delle serie. [kcal]: le calorie totali, se si sanno. */
 @Serializable
-data class Activity(val start: Long, val end: Long, val rpe: Int, val name: String, val kcal: Int? = null)
+data class Activity(val start: Long, val end: Long, val rpe: Int, val name: String, val kcal: Int? = null,
+    /** Stanca soprattutto le gambe: corsa, bici, calcio. */
+    val legs: Boolean = false,
+)
 
 /**
  * Quanto ti sei mosso oggi, visto dall'orologio o da Connessione Salute. [steps] e [kcal] (anche quelle bruciate stando fermi) sono il totale dalla mezzanotte fino ad [at].
@@ -45,11 +53,11 @@ data class Move(val date: LocalDate, val at: Long, val steps: Int? = null, val k
 
 /**
  * Quello che manca lo decide l'app: [goal] dal peso e dal sesso, [from] e [to] (minuti dalla mezzanotte) dal sonno.
- * [sips]: i sorsi durante la sessione. [auto]: un avviso senza risposta vale come bevuto. */
+ * [sips]: i sorsi durante la sessione. [auto]: un avviso senza risposta vale come bevuto. [since]: da quando gli avvisi sono accesi. */
 @Serializable
 data class WaterSettings(
     val on: Boolean = true, val sex: Sex? = null, val kilos: Int? = null, val goal: Int? = null, val glass: Int = 250,
-    val from: Int? = null, val to: Int? = null, val sips: Boolean = true, val auto: Boolean = false,
+    val from: Int? = null, val to: Int? = null, val sips: Boolean = true, val auto: Boolean = false, val since: LocalDate? = null,
 ) {
     internal fun clean() = copy(kilos = kilos?.takeIf { it in KILOS }, goal = goal?.takeIf { it in GOAL }, glass = glass.takeIf { it in GLASS } ?: 250,
         from = from?.takeIf { it in 0 until 24 * 60 }, to = to?.takeIf { it in 0 until 24 * 60 })
@@ -66,8 +74,8 @@ class WaterGoal(val base: Int, val effort: Int, val move: Int, val heat: Int, va
     val total get() = (base + effort + move + heat + shade).coerceAtMost(Water.MOST)
 }
 
-/** Quanto si è sudato in un allenamento. [name] manca per le sessioni di Fulcro. */
-class Sweat(val start: Long, val minutes: Int, val ml: Int, val name: String?)
+/** Quanto si è sudato in un allenamento. [activity] manca per le sessioni di Fulcro. */
+class Sweat(val start: Long, val minutes: Int, val ml: Int, val activity: Activity?) { val name get() = activity?.name }
 
 class WaterDay(val date: LocalDate, val ml: Int, val goal: Int) { val reached get() = ml >= goal }
 
@@ -83,6 +91,10 @@ object Water {
     const val HOURLY = 1000
     const val HEAT = 500
     const val SIP = 150
+    /** Il suggerimento per chi non segna niente: si fa una volta sola, e chiuderlo lo mette fra quelli già visti. */
+    const val ASK = "acqua-muta"
+    /** Dopo tanti giorni interi senza una bevuta segnata gli avvisi si diradano; dal giorno prima si chiede come mai. */
+    private const val QUIET = 3L
     /** Si reintegra un po' più di quello che si perde: una parte se ne va subito. */
     private const val REFUND = 1.25
     /** A 28 gradi si suda circa il 15% in più che a 18. */
@@ -128,7 +140,7 @@ object Water {
         val others = d.activities.filter { date(it.start, zone) == day }.sortedByDescending { it.end - it.start }.mapNotNull { a ->
             val minutes = ((a.start until a.end step 60_000).count { t -> taken.none { t >= it.first && t < it.second } })
             taken += a.start to a.end
-            if (minutes < 5) null else Sweat(a.start, minutes, burnt(a.kcal, minutes, d)?.takeIf { minutes * 60_000L >= (a.end - a.start) * 9 / 10 } ?: sweat(minutes, a.rpe.toDouble(), kilos(d)), a.name)
+            if (minutes < 5) null else Sweat(a.start, minutes, burnt(a.kcal, minutes, d)?.takeIf { minutes * 60_000L >= (a.end - a.start) * 9 / 10 } ?: sweat(minutes, a.rpe.toDouble(), kilos(d)), a)
         }
         return (sessions + others).sortedBy { it.start }
     }
@@ -181,8 +193,20 @@ object Water {
         val sweat = sweat(d, today, zone)
         val last = listOfNotNull(d.sessions.filter { it.date == today }.maxOfOrNull { it.endedAt }, d.moves[today]?.sweatAt).maxOrNull()
         return WaterPlan(d.water.on && !paused(d), today, goal(d, today).total, base(d), d.water.glass, from(d, today, zone), to(d, today), d.drinks.takeLastWhile { date(it.at, zone) >= today },
-            last, sweat.sumOf { it.ml }, d.symptoms.any { !it.symptom.serious && it.date >= today.minusDays(1) }, d.water.auto, d.water.from != null, dawn(d, today))
+            last, sweat.sumOf { it.ml }, d.symptoms.any { !it.symptom.serious && it.date >= today.minusDays(1) }, d.water.auto, d.water.from != null, dawn(d, today),
+            quiet(d, today, zone) >= QUIET)
     }
+
+    /** Da quanti giorni interi gli avvisi arrivano e nessuno segna niente. */
+    private fun quiet(d: AppData, today: LocalDate, zone: ZoneId): Long {
+        val since = d.water.since ?: return 0
+        val first = d.drinks.lastOrNull()?.let { date(it.at, zone).plusDays(1) }?.takeIf { it > since } ?: since
+        return ChronoUnit.DAYS.between(first, today).coerceAtLeast(0)
+    }
+
+    /** Vero se è il momento di chiedere, una volta sola, a chi non segna niente: forse beve e basta, forse non vuole avvisi. */
+    fun ask(d: AppData, today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Boolean =
+        d.water.on && !d.water.auto && ASK !in d.hidden && !paused(d) && quiet(d, today, zone) >= QUIET - 1
 
     fun drunk(d: AppData, day: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Int = d.drinks.filter { date(it.at, zone) == day }.sumOf { it.ml }
 
@@ -230,13 +254,34 @@ object Water {
 
     private fun round(ml: Double) = (ml / 50).roundToInt() * 50
 
+    /** Una quantità stimata, arrotondata come l'obiettivo: due numeri vicini devono tornare fra loro. */
+    fun about(ml: Int): Int = round(ml.toDouble())
+
     internal fun date(at: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
     internal fun minute(at: Long, zone: ZoneId) = Instant.ofEpochMilli(at).atZone(zone).let { it.hour * 60 + it.minute }
 }
 
+/** Mezz'ora: due bevute più vicine di così, se una l'ha solo supposta l'app, sono la stessa. */
+private const val SAME = 30 * 60_000L
+
+/** Aggiunge una bevuta. Quella con lo stesso [Drink.at] c'è già, e una data per bevuta non si somma a un'altra lì vicino: telefono e orologio lo decidono ognuno per conto suo. */
+private fun List<Drink>.with(one: Drink, zone: ZoneId): List<Drink> =
+    if (any { it.at == one.at || one.auto && abs(it.at - one.at) <= SAME && Water.date(it.at, zone) == Water.date(one.at, zone) }) this else (this + one).sortedBy { it.at }
+
 /** Segna una bevuta. Con lo stesso [at] non si aggiunge due volte. */
-fun AppData.drink(at: Long, ml: Int, zone: ZoneId = ZoneId.systemDefault()): AppData =
-    if (drinks.any { it.at == at }) this else copy(drinks = (drinks + Drink(at, ml)).sortedBy { it.at }, bases = bases + (Water.date(at, zone) to Water.base(this)))
+fun AppData.drink(at: Long, ml: Int, zone: ZoneId = ZoneId.systemDefault()): AppData = drink(Drink(at, ml), zone)
+
+fun AppData.drink(one: Drink, zone: ZoneId = ZoneId.systemDefault()): AppData =
+    drinks.with(one, zone).let { new -> if (new === drinks) this else copy(drinks = new, bases = bases + (Water.date(one.at, zone) to Water.base(this))) }
+
+/**
+ * Quello che è stato segnato sull'altro dispositivo. Se là qualcuno ha risposto all'avviso, qui non era rimasto senza risposta:
+ * la bevuta che avevamo supposto lascia il posto a quella vera.
+ */
+fun AppData.receive(from: List<Drink>, zone: ZoneId = ZoneId.systemDefault()): AppData = from.fold(this) { d, one ->
+    val wrong = if (one.auto || d.drinks.any { it.at == one.at }) null else d.drinks.firstOrNull { it.auto && one.at - it.at in 0..WaterPlan.SILENCE }
+    (if (wrong == null) d else d.copy(drinks = d.drinks - wrong)).drink(one, zone)
+}
 
 fun AppData.undrink(at: Long): AppData = copy(drinks = drinks.filter { it.at != at })
 
@@ -244,6 +289,21 @@ enum class WaterMoment { RISVEGLIO, ALLENAMENTO, ULTIMO, QUASI, INDIETRO, SOLITO
 
 /** Un invito a bere, già scritto. */
 data class WaterCall(val moment: WaterMoment, val title: String, val text: String, val ml: Int)
+
+/**
+ * L'ultimo avviso dato, dal telefono o dall'orologio. [at]: quando. [later]: l'ora a cui è stato rimandato. [row]: quanti di seguito sono rimasti senza risposta, lui compreso.
+ * [seen]: è comparso davvero, e non è finito nel silenzio di "Non disturbare" o delle notifiche spente.
+ */
+@Serializable
+data class Ring(val at: Long = 0, val later: Long = 0, val row: Int = 0, val seen: Boolean = true) {
+    /** Quello che sanno i due dispositivi, messo insieme: vale il più recente. */
+    fun merge(o: Ring): Ring = (if (o.at > at) o else this).let { it.copy(later = maxOf(later, o.later), row = if (abs(o.at - at) <= SAME) maxOf(row, o.row) else it.row) }
+
+    /** Un'ora nel futuro vuol dire che l'orologio di sistema è tornato indietro: non deve far tacere tutto fino ad allora. Fra due dispositivi qualche secondo di scarto è normale. */
+    fun sane(now: Long): Ring = if (at > now + SKEW) Ring() else if (later > now + WaterPlan.LATER + SKEW) copy(later = 0) else this
+
+    companion object { private const val SKEW = 60_000L }
+}
 
 /**
  * La giornata dell'acqua, uguale su telefono e orologio: ognuno decide da solo quando avvisare, anche se l'altro è lontano.
@@ -257,6 +317,10 @@ data class WaterPlan(
     val fixed: Boolean = false,
     /** L'ora di inizio degli altri giorni: [from] è quella di [day], che segue il risveglio vero. */
     val dawn: Int = from,
+    /** Da giorni non viene segnato niente: bastano due avvisi al giorno, finché non si ricomincia. */
+    val rare: Boolean = false,
+    /** L'ultimo avviso di cui sa chi manda la giornata: così l'altro non lo ripete. */
+    val ring: Ring = Ring(),
 ) {
     private fun start(today: LocalDate, zone: ZoneId) = at(today, if (today == day) from else dawn, zone)
 
@@ -264,7 +328,11 @@ data class WaterPlan(
     fun drunk(today: LocalDate, zone: ZoneId = ZoneId.systemDefault()) = drinks.filter { Water.date(it.at, zone) == today }.sumOf { it.ml }
 
     /** Aggiunge quello segnato qui e non ancora arrivato dall'altra parte. */
-    fun plus(mine: List<Drink>): WaterPlan = if (mine.isEmpty()) this else copy(drinks = (drinks + mine).distinctBy { it.at }.sortedBy { it.at })
+    fun plus(mine: List<Drink>, zone: ZoneId = ZoneId.systemDefault()): WaterPlan =
+        if (mine.isEmpty()) this else copy(drinks = mine.sortedBy { it.auto }.fold(drinks) { all, one -> all.with(one, zone) })
+
+    /** Di [mine], quello che di là non hanno ancora: il resto è già qui dentro, o ripete una bevuta che c'è già. */
+    fun lacks(mine: List<Drink>, zone: ZoneId = ZoneId.systemDefault()): List<Drink> = mine.filter { drinks.with(it, zone) !== drinks }
 
     /** La stessa giornata vista da [today]: se è già domani e dal telefono non è arrivato niente, si riparte dall'obiettivo e dall'ora di sempre. */
     fun rolled(today: LocalDate): WaterPlan = if (today <= day) this else copy(day = today, goal = base, from = dawn, sweatAt = null, sweat = 0)
@@ -276,13 +344,21 @@ data class WaterPlan(
         from = m.woke?.let { Water.minute(it, zone) }?.coerceIn(4 * 60, 13 * 60)?.takeIf { it < to - 60 && !fixed } ?: from,
         sweatAt = listOfNotNull(sweatAt, m.sweatAt).maxOrNull(), sweat = if ((m.sweatAt ?: 0) > (sweatAt ?: 0) + 10 * 60_000L) 0 else sweat)
 
-    /** L'avviso delle [ring] è rimasto senza risposta. */
-    fun missed(now: Long, ring: Long, later: Long = 0, zone: ZoneId = ZoneId.systemDefault()): Boolean =
-        Water.date(now, zone).let { today -> Water.date(ring, zone) == today && last(today, zone) < ring && later < ring }
+    /** L'avviso di oggi [ring] è rimasto senza risposta. */
+    fun missed(now: Long, ring: Ring, zone: ZoneId = ZoneId.systemDefault()): Boolean =
+        Water.date(now, zone).let { today -> Water.date(ring.at, zone) == today && last(today, zone) < ring.at && ring.later < ring.at }
 
-    /** Con "Segna da solo" un avviso senza risposta, dopo un po', diventa una bevuta: è questa, da segnare adesso. */
-    fun silent(now: Long, ring: Long, later: Long = 0, zone: ZoneId = ZoneId.systemDefault()): Drink? =
-        if (auto && missed(now, ring, later, zone) && now >= ring + SILENCE) Drink(ring, glass) else null
+    /** Quanti avvisi di seguito sono rimasti senza risposta. */
+    private fun row(now: Long, ring: Ring, zone: ZoneId) = if (missed(now, ring, zone)) ring.row.coerceAtLeast(1) else 0
+
+    /** L'avviso che si dà adesso, dopo [ring]. */
+    fun rung(now: Long, ring: Ring, seen: Boolean, zone: ZoneId = ZoneId.systemDefault()) = Ring(now, ring.later, row(now, ring, zone) + 1, seen)
+
+    /** Con "Segna da solo" un avviso visto e lasciato lì vale come bevuto. Se non è mai comparso il silenzio non vuol dire niente. */
+    private fun guess(now: Long, ring: Ring, zone: ZoneId): Drink? = Drink(ring.at, glass, auto = true).takeIf { auto && ring.seen && missed(now, ring, zone) && lacks(listOf(it), zone).isNotEmpty() }
+
+    /** La bevuta da segnare adesso, passato un po' di tempo dall'avviso. La segna solo chi l'ha mostrato. */
+    fun silent(now: Long, ring: Ring, zone: ZoneId = ZoneId.systemDefault()): Drink? = if (now >= ring.at + SILENCE) guess(now, ring, zone) else null
 
     /** Quanto si è bevuto nell'ultima ora. */
     fun lately(now: Long) = drinks.filter { it.at > now - HOUR && it.at <= now }.sumOf { it.ml }
@@ -297,39 +373,52 @@ data class WaterPlan(
 
     /**
      * Quando dare il prossimo avviso; null se gli avvisi sono spenti. I bicchieri che mancano si distribuiscono da qui all'ultimo della giornata.
-     * [ring]: l'ultimo avviso dato. [later]: l'ora a cui è stato rimandato.
+     * [ring]: l'ultimo avviso dato.
      */
-    fun next(now: Long, ring: Long = 0, later: Long = 0, zone: ZoneId = ZoneId.systemDefault()): Long? {
+    fun next(now: Long, ring: Ring = Ring(), zone: ZoneId = ZoneId.systemDefault()): Long? {
         if (!on) return null
         val today = Water.date(now, zone)
         // Se il silenzio vale come un sì, i conti del prossimo avviso si fanno come se si fosse bevuto.
-        val sure = if (auto && missed(now, ring, later, zone)) plus(listOf(Drink(ring, glass))) else this
-        return sure.today(now, today, ring, later, zone) ?: start(today.plusDays(1), zone)
+        val sure = guess(now, ring, zone)?.let { plus(listOf(it), zone) } ?: this
+        return sure.today(now, today, ring, zone) ?: start(today.plusDays(1), zone)
     }
 
-    /** Quando mettere la sveglia: al prossimo avviso, oppure prima se c'è da segnare una bevuta data per fatta ([silent]). */
-    fun wake(now: Long, ring: Long = 0, later: Long = 0, zone: ZoneId = ZoneId.systemDefault()): Long? {
-        val next = next(now, ring, later, zone) ?: return null
-        return if (auto && missed(now, ring, later, zone)) minOf(next, maxOf(ring + SILENCE, now)) else next
+    /** Quando mettere la sveglia: al prossimo avviso, oppure prima se c'è da segnare una bevuta data per fatta ([silent]). [here]: l'avviso è comparso su questo dispositivo, e tocca a lui segnarla. */
+    fun wake(now: Long, ring: Ring = Ring(), zone: ZoneId = ZoneId.systemDefault(), here: Boolean = true): Long? {
+        val next = next(now, ring, zone) ?: return null
+        return if (here && guess(now, ring, zone) != null) minOf(next, maxOf(ring.at + SILENCE, now)) else next
     }
 
     /** Vero se è il momento di avvisare. */
-    fun due(now: Long, ring: Long = 0, later: Long = 0, zone: ZoneId = ZoneId.systemDefault()) = next(now, ring, later, zone)?.let { it <= now + 30_000 } == true
+    fun due(now: Long, ring: Ring = Ring(), zone: ZoneId = ZoneId.systemDefault()) = next(now, ring, zone)?.let { it <= now + 30_000 } == true
 
-    private fun today(now: Long, today: LocalDate, ring: Long, later: Long, zone: ZoneId): Long? {
+    private fun today(now: Long, today: LocalDate, ring: Ring, zone: ZoneId): Long? {
         val left = goal(today) - drunk(today, zone)
         if (left <= 0) return null
         val start = start(today, zone)
         val end = at(today, to, zone)
         val last = last(today, zone)
-        if (later > ring && last < ring && Water.date(later, zone) == today) return maxOf(later, now)
-        if (sweating(now, today, last) && ring < sweatAt!! + AFTER) return maxOf(sweatAt + AFTER, now)
-        val anchor = maxOf(start, last, ring)
+        val row = row(now, ring, zone)
+        val rare = rare && last == 0L
+        if (rare && row >= 2) return null
+        if (ring.later > ring.at && last < ring.at && Water.date(ring.later, zone) == today) return maxOf(ring.later, now)
+        if (sweating(now, today, last) && ring.at < sweatAt!! + AFTER) return maxOf(sweatAt + AFTER, now)
+        // Dopo un avviso lasciato cadere si aspetta di più, non di meno: insistere non aiuta. Dopo due resta tempo per uno solo, e poi l'ultimo della sera.
+        val evening = end - NEAR / 3
+        val quiet = when {
+            rare && row == 1 -> maxOf(ring.at + HOUR, (start + end) / 2)
+            row == 2 -> minOf(ring.at + FAR, evening)
+            row > 2 -> evening
+            else -> null
+        }
+        // Una sveglia può suonare qualche secondo dopo: l'ultimo avviso della giornata non deve saltare per questo.
+        fun onTime(due: Long) = maxOf(due, now).takeIf { due <= end && it <= end + LATE }
+        if (quiet != null) return if (quiet < ring.at + HOUR) null else onTime(quiet)
+        val anchor = maxOf(start, last, ring.at)
         val even = (end - anchor) / ceil(left.toDouble() / glass).toLong()
-        // Un avviso lasciato cadere non si ripete subito: insistere non aiuta.
-        var due = if (maxOf(last, ring) < start) maxOf(start, last + NEAR) else anchor + even.coerceIn(if (ring > last) HOUR else NEAR, FAR)
+        var due = if (maxOf(last, ring.at) < start) maxOf(start, last + NEAR) else anchor + even.coerceIn(if (ring.at > last) HOUR else NEAR, FAR)
         if (lately(now) + glass > Water.HOURLY) due = maxOf(due, last + HOUR)
-        return maxOf(due, now).takeIf { it <= end }
+        return onTime(due)
     }
 
     private fun last(today: LocalDate, zone: ZoneId) = drinks.lastOrNull { Water.date(it.at, zone) == today }?.at ?: 0
@@ -353,7 +442,7 @@ data class WaterPlan(
             else -> WaterMoment.SOLITO
         }
         val (title, text) = when (moment) {
-            WaterMoment.ALLENAMENTO -> "Allenamento finito, ora bevi" to (if (sweat >= 50) "Hai sudato circa ${sweat / 50 * 50} ml. " else "") + "Un bicchiere adesso, a piccoli sorsi."
+            WaterMoment.ALLENAMENTO -> "Allenamento finito, ora bevi" to (Water.about(sweat).let { if (it > 0) "Hai sudato circa $it ml. " else "" }) + "Un bicchiere adesso, a piccoli sorsi."
             WaterMoment.RISVEGLIO -> "Buongiorno, parti dall'acqua" to "Dopo la notte il corpo ne ha bisogno. Oggi l'obiettivo è ${Water.amount(goal)}."
             WaterMoment.QUASI -> "Ne manca uno" to "Con questo bicchiere arrivi all'obiettivo di oggi."
             WaterMoment.ULTIMO -> "L'ultimo di oggi" to "$so Dopo basta, così dormi senza alzarti."
@@ -386,6 +475,7 @@ data class WaterPlan(
         private const val HOUR = 3_600_000L
         private const val NEAR = 45 * 60_000L
         private const val FAR = 3 * HOUR
+        private const val LATE = 60_000L
         /** Dopo l'allenamento si lascia il tempo di riprendere fiato. */
         private const val AFTER = 5 * 60_000L
         /** Quanto dura "Più tardi". */

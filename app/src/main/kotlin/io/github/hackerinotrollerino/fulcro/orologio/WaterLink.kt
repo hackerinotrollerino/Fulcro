@@ -18,9 +18,10 @@ import io.github.hackerinotrollerino.fulcro.FulcroApp
 import io.github.hackerinotrollerino.fulcro.avvisi.WaterNudges
 import io.github.hackerinotrollerino.fulcro.core.Drink
 import io.github.hackerinotrollerino.fulcro.core.Move
+import io.github.hackerinotrollerino.fulcro.core.Ring
 import io.github.hackerinotrollerino.fulcro.core.WaterPlan
 import io.github.hackerinotrollerino.fulcro.core.Wire
-import io.github.hackerinotrollerino.fulcro.core.drink
+import io.github.hackerinotrollerino.fulcro.core.receive
 import io.github.hackerinotrollerino.fulcro.fulcro
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -92,17 +93,26 @@ class WaterLink(private val app: FulcroApp) {
             for (i in items) i.data?.let(Wire::decodeMove)?.let { move = it }
             items.release()
         }
-        take(drinks, move)
+        var ring: Ring? = null
+        data.getDataItems("wear://*${Wire.AVVISO}".toUri()).await().let { items ->
+            for (i in items) i.data?.let(Wire::decodeRing)?.let { ring = ring?.merge(it) ?: it }
+            items.release()
+        }
+        take(drinks, move, ring)
     }.onFailure { Log.i(TAG, "Niente dall'orologio: ${it.message}") }
 
     /** Segna quello che è arrivato. Dall'orologio si toglie solo dopo averlo salvato: se qualcosa va storto si riprova, e contarlo due volte non si può. */
-    internal suspend fun take(drinks: List<Pair<Uri, Drink>>, move: Move?) {
-        if (drinks.isEmpty() && move == null) return
+    internal suspend fun take(drinks: List<Pair<Uri, Drink>>, move: Move?, ring: Ring?) {
+        if (drinks.isEmpty() && move == null && ring == null) return
+        // Prima l'avviso: i conti che seguono una bevuta devono già conoscerlo.
+        if (ring != null) WaterNudges.learn(app, ring)
         withContext(Dispatchers.Main.immediate) {
             val old = app.diary.data
-            var new = drinks.fold(old) { d, (_, one) -> d.drink(one.at, one.ml) }
+            var new = old.receive(drinks.map { it.second })
+            // Bevute che il telefono aveva solo supposto, e che la risposta data al polso ha sostituito.
+            for (wrong in old.drinks - new.drinks.toSet()) app.eraseWater(wrong.at)
             move?.let { m -> (new.moves[m.date]?.merge(m) ?: m).let { if (it != new.moves[m.date]) new = new.copy(moves = new.moves + (m.date to it)) } }
-            if (new != old) app.diary.update { new }
+            if (new != old) app.diary.update { new } else if (ring != null) WaterNudges.changed(app, new)
         }
         if (drinks.isEmpty()) return
         if (app.diary.settled()) for ((uri, _) in drinks) runCatching { data.deleteDataItems(uri).await() }
@@ -112,13 +122,14 @@ class WaterLink(private val app: FulcroApp) {
     private companion object { const val TAG = "Acqua" }
 }
 
-/** Android la sveglia quando dall'orologio arriva una bevuta o il movimento della giornata, anche ad app chiusa. */
+/** Android la sveglia quando dall'orologio arriva una bevuta, un avviso dato o il movimento della giornata, anche ad app chiusa. */
 class WatchDataService : WearableListenerService() {
     override fun onDataChanged(events: DataEventBuffer) {
         val items = events.filter { it.type == DataEvent.TYPE_CHANGED }.map { it.dataItem.uri to it.dataItem.data }
         val drinks = items.mapNotNull { (uri, bytes) -> Wire.decodeDrink(uri.path, bytes)?.let { uri to it } }
         val move = items.lastOrNull { it.first.path == Wire.GIORNATA }?.second?.let(Wire::decodeMove)
-        runCatching { runBlocking { applicationContext.fulcro.water.take(drinks, move) } }.onFailure { Log.e("Acqua", "Dati dall'orologio non salvati", it) }
+        val ring = items.lastOrNull { it.first.path == Wire.AVVISO }?.second?.let(Wire::decodeRing)
+        runCatching { runBlocking { applicationContext.fulcro.water.take(drinks, move, ring) } }.onFailure { Log.e("Acqua", "Dati dall'orologio non salvati", it) }
     }
 
     override fun onCapabilityChanged(info: CapabilityInfo) {

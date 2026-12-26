@@ -16,7 +16,7 @@ fi
 sed -i "s/^fulcro.codice=.*/fulcro.codice=$code/; s/^fulcro.versione=.*/fulcro.versione=$name/" gradle.properties
 # Le stesse note che si leggono su GitHub compaiono nell'app dopo l'aggiornamento.
 printf '%s\n' "$notes" > app/src/main/assets/novita.txt
-./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :wear:lintDebug :updates:lintDebug :app:assembleRelease :wear:assembleRelease --console=plain -q
+./gradlew :core:test :app:testDebugUnitTest :wear:testDebugUnitTest :app:lintDebug :wear:lintDebug :updates:lintDebug :app:assembleRelease :wear:assembleRelease --console=plain -q
 out=build/release; rm -rf "$out"; mkdir -p "$out"
 cp app/build/outputs/apk/release/app-release.apk "$out/fulcro-telefono.apk"
 cp wear/build/outputs/apk/release/wear-release.apk "$out/fulcro-orologio.apk"
