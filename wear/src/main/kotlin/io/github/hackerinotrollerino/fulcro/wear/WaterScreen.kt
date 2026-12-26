@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,6 +26,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -40,7 +43,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -50,14 +56,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.wear.compose.foundation.rememberActiveFocusRequester
+import androidx.wear.compose.foundation.rotary.RotaryScrollableDefaults
+import androidx.wear.compose.foundation.rotary.rotaryScrollable
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.ColorScheme
 import androidx.wear.compose.material3.CompactButton
+import androidx.wear.compose.material3.Dialog
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.dynamicColorScheme
 import io.github.hackerinotrollerino.fulcro.core.Water
@@ -155,11 +166,23 @@ fun WaterMore(calm: Boolean, closed: Set<String>, onAsk: () -> Unit, onSettings:
         Button({ if (stuck) onSettings(!allowed) else onAsk() }) { Text(if (stuck) "Apri le impostazioni" else if (!allowed) "Permetti avvisi" else "Conta i passi") }
     }
     val p = plan ?: return
-    val placed by WaterWatch.placed.collectAsStateWithLifecycle()
-    if (placed == false) Beside()
     val haptic = LocalHapticFeedback.current
     Text("Un'altra quantità, in ml", textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Doses(p.glass) { WaterWatch.drink(it); haptic.performHapticFeedback(HapticFeedbackType.Confirm) }
+    var choosing by remember { mutableStateOf(false) }
+    ChangeGlass(p.glass) { choosing = true }
+    // Una schermata a parte: qui sopra gli stessi numeri segnano una bevuta.
+    Dialog(choosing, { choosing = false }) {
+        Glasses(p.glass) { ml ->
+            WaterWatch.choose(ml)
+            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+            choosing = false
+            Toast.makeText(context.applicationContext, "Il tasto ora segna ${Water.amount(ml)}", Toast.LENGTH_SHORT).show()
+        }
+    }
+    // Dopo le quantità, che servono ogni giorno: questo si fa una volta sola.
+    val placed by WaterWatch.placed.collectAsStateWithLifecycle()
+    if (placed == false) Beside()
     val quiet = listOfNotNull(
         if (!p.on) "Avvisi spenti dal telefono" else WaterWatch.upcoming()?.let { "Prossimo avviso alle ${hour(it)}" },
         move?.takeIf { it.date == LocalDate.now() }?.let { m -> listOfNotNull(m.steps?.let { "${number(it)} passi" }, m.kcal?.let { "${number(it)} kcal" }).joinToString(", ").ifEmpty { null } },
@@ -172,6 +195,31 @@ fun WaterMore(calm: Boolean, closed: Set<String>, onAsk: () -> Unit, onSettings:
 internal fun Doses(glass: Int, onDrink: (Int) -> Unit) = Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
     for (ml in listOf(150, 330, 500, 250).filter { it != glass }.take(3).sorted()) CompactButton({ onDrink(ml) }, Modifier.weight(1f).semantics { contentDescription = "Segna ${Water.amount(ml)}" },
         colors = ButtonDefaults.filledTonalButtonColors(), contentPadding = PaddingValues(horizontal = 4.dp)) { Text("$ml", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, maxLines = 1, softWrap = false) }
+}
+
+/** Porta alla scelta del bicchiere, e dice quanto segna adesso il tasto principale. */
+@Composable
+internal fun ChangeGlass(glass: Int, onOpen: () -> Unit) =
+    FilledTonalButton(onOpen, secondaryLabel = { Text("Ora ${Water.amount(glass)}", maxLines = 1) }) { Text("Cambia bicchiere", maxLines = 2) }
+
+/** Quanto segna il tasto principale, ovunque compaia. Basta un tocco: niente da confermare. */
+@Composable
+internal fun Glasses(glass: Int, onPick: (Int) -> Unit) {
+    val scroll = rememberScrollState()
+    ScreenScaffold(scroll) {
+        Column(Modifier.fillMaxSize().rotaryScrollable(RotaryScrollableDefaults.behavior(scroll), rememberActiveFocusRequester()).verticalScroll(scroll).padding(start = 14.dp, end = 14.dp, top = 32.dp, bottom = 44.dp),
+            Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) {
+            Text("Il tuo bicchiere", textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
+            Text("I ml del tasto principale. Qui non segni una bevuta.", Modifier.padding(start = 10.dp, end = 10.dp, bottom = 4.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            for (row in Water.glasses(glass).chunked(3)) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                val side = (3 - row.size) / 2f
+                if (side > 0) Spacer(Modifier.weight(side))
+                for (ml in row) Button({ onPick(ml) }, Modifier.weight(1f).height(48.dp).semantics { role = Role.RadioButton; selected = ml == glass; contentDescription = Water.amount(ml) },
+                    colors = if (ml == glass) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(), contentPadding = PaddingValues(0.dp)) { Text("$ml", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, maxLines = 1, softWrap = false) }
+                if (side > 0) Spacer(Modifier.weight(side))
+            }
+        }
+    }
 }
 
 /** Come mettere il riquadro accanto al quadrante. Sparisce da sé appena c'è. */

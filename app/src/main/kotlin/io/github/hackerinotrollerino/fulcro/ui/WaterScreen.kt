@@ -204,7 +204,7 @@ private fun Pour(d: AppData, onDrink: (Int) -> Unit, onUndo: (Long) -> Unit, onO
     val drink = { ml: Int -> haptic.performHapticFeedback(HapticFeedbackType.Confirm); fresh = true; onDrink(ml) }
     BigButton("Ho bevuto ${Water.amount(glass)}", Modifier.fillMaxWidth(), Segni.GocciaPiena, 72.dp) { drink(glass) }
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-        for (ml in listOf(if (glass > 150) 150 else 100, if (glass < 500) 500 else 750)) SmallButton(Water.amount(ml), Modifier.weight(1f)) { drink(ml) }
+        for (ml in listOf(if (glass > 150) 150 else 100, if (glass < 500 || glass == 750) 500 else 750)) SmallButton(Water.amount(ml), Modifier.weight(1f)) { drink(ml) }
         if (fresh && last != null) SmallButton("Annulla", Modifier.weight(1f)) { fresh = false; onUndo(last) } else SmallButton("Altro", Modifier.weight(1f), onOther)
     }
 }
@@ -354,7 +354,8 @@ fun WaterSettingsScreen(model: AppModel, onBack: () -> Unit) {
             Group("Quantità") {
                 block {
                     Asked("Il tuo bicchiere", Water.amount(w.glass))
-                    Choice(glasses, w.glass, { Water.amount(it) }, { v -> model.water { it.copy(glass = v) } }) { Text("$it", style = MaterialTheme.typography.titleMediumEmphasized) }
+                    // Dall'orologio può arrivare una quantità che qui non c'è.
+                    Choice(Water.glasses(w.glass, glasses), w.glass, { Water.amount(it) }, { v -> model.water { it.choose(v, System.currentTimeMillis()) } }) { Text("$it", style = MaterialTheme.typography.titleMediumEmphasized) }
                 }
                 block {
                     Asked("Sesso", null)

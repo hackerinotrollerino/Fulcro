@@ -19,6 +19,15 @@ import kotlinx.serialization.UseSerializers
 @Serializable
 data class Drink(val at: Long, val ml: Int, val auto: Boolean = false)
 
+/**
+ * La quantità scelta per il tasto principale, e quando. Il bicchiere si cambia dal telefono e dal polso, anche mentre sono lontani: vale la scelta più recente.
+ * [at] sono millisecondi dall'epoca, ma chi sceglie va sempre oltre l'ultima scelta che conosce ([after]): così chi ha visto quella dell'altro la supera anche
+ * se il suo orologio interno è indietro. L'ora vera decide solo fra due scelte fatte senza sapere l'una dell'altra. Zero: mai scelto, o detto da una versione che non lo sapeva dire.
+ */
+data class Glass(val ml: Int, val at: Long) {
+    companion object { internal fun after(last: Long, now: Long) = maxOf(now, last + 1) }
+}
+
 /** Serve solo a scegliere il valore di partenza. [ml]: quanto bere in una giornata normale; [kilos]: il peso a cui si riferisce. */
 enum class Sex(val label: String, internal val ml: Int, internal val kilos: Int) { DONNA("Donna", 1600, 60), UOMO("Uomo", 2000, 70) }
 
@@ -53,14 +62,18 @@ data class Move(val date: LocalDate, val at: Long, val steps: Int? = null, val k
 
 /**
  * Quello che manca lo decide l'app: [goal] dal peso e dal sesso, [from] e [to] (minuti dalla mezzanotte) dal sonno.
- * [sips]: i sorsi durante la sessione. [auto]: un avviso senza risposta vale come bevuto. [since]: da quando gli avvisi sono accesi. */
+ * [glassAt]: quando è stato scelto il bicchiere ([Glass]). [sips]: i sorsi durante la sessione. [auto]: un avviso senza risposta vale come bevuto. [since]: da quando gli avvisi sono accesi. */
 @Serializable
 data class WaterSettings(
     val on: Boolean = true, val sex: Sex? = null, val kilos: Int? = null, val goal: Int? = null, val glass: Int = 250,
     val from: Int? = null, val to: Int? = null, val sips: Boolean = true, val auto: Boolean = false, val since: LocalDate? = null,
+    val glassAt: Long = 0,
 ) {
+    /** Il bicchiere scelto qui, adesso. */
+    fun choose(ml: Int, now: Long): WaterSettings = if (ml == glass || ml !in GLASS) this else copy(glass = ml, glassAt = Glass.after(glassAt, now))
+
     internal fun clean() = copy(kilos = kilos?.takeIf { it in KILOS }, goal = goal?.takeIf { it in GOAL }, glass = glass.takeIf { it in GLASS } ?: 250,
-        from = from?.takeIf { it in 0 until 24 * 60 }, to = to?.takeIf { it in 0 until 24 * 60 })
+        from = from?.takeIf { it in 0 until 24 * 60 }, to = to?.takeIf { it in 0 until 24 * 60 }, glassAt = glassAt.coerceAtLeast(0))
 
     companion object {
         val KILOS = 30..250
@@ -108,6 +121,11 @@ object Water {
     /** Quello che ci si muove in una giornata normale: circa 8000 passi, o un terzo delle calorie bruciate stando fermi. */
     const val STEPS = 8000
     private const val NORMAL = 0.35
+    /** Dalla tazzina alla borraccia: le quantità fra cui si sceglie al polso. */
+    private val GLASSES = listOf(100, 150, 200, 250, 300, 330, 400, 500, 750)
+
+    /** Le quantità da proporre, con dentro sempre quella attuale. */
+    fun glasses(now: Int, usual: List<Int> = GLASSES): List<Int> = (usual + now).distinct().sorted()
 
     fun kilos(d: AppData): Int? = d.water.kilos ?: d.kilos
 
@@ -194,7 +212,7 @@ object Water {
         val last = listOfNotNull(d.sessions.filter { it.date == today }.maxOfOrNull { it.endedAt }, d.moves[today]?.sweatAt).maxOrNull()
         return WaterPlan(d.water.on && !paused(d), today, goal(d, today).total, base(d), d.water.glass, from(d, today, zone), to(d, today), d.drinks.takeLastWhile { date(it.at, zone) >= today },
             last, sweat.sumOf { it.ml }, d.symptoms.any { !it.symptom.serious && it.date >= today.minusDays(1) }, d.water.auto, d.water.from != null, dawn(d, today),
-            quiet(d, today, zone) >= QUIET)
+            quiet(d, today, zone) >= QUIET, glassAt = d.water.glassAt)
     }
 
     /** Da quanti giorni interi gli avvisi arrivano e nessuno segna niente. */
@@ -283,6 +301,9 @@ fun AppData.receive(from: List<Drink>, zone: ZoneId = ZoneId.systemDefault()): A
     (if (wrong == null) d else d.copy(drinks = d.drinks - wrong)).drink(one, zone)
 }
 
+/** Il bicchiere scelto al polso. Se intanto qui se n'è scelto un altro, resta quello. */
+fun AppData.receive(from: Glass): AppData = if (from.at <= water.glassAt || from.ml !in WaterSettings.GLASS) this else copy(water = water.copy(glass = from.ml, glassAt = from.at))
+
 fun AppData.undrink(at: Long): AppData = copy(drinks = drinks.filter { it.at != at })
 
 enum class WaterMoment { RISVEGLIO, ALLENAMENTO, ULTIMO, QUASI, INDIETRO, SOLITO }
@@ -321,6 +342,8 @@ data class WaterPlan(
     val rare: Boolean = false,
     /** L'ultimo avviso di cui sa chi manda la giornata: così l'altro non lo ripete. */
     val ring: Ring = Ring(),
+    /** Quando è stato scelto il bicchiere ([Glass]); zero da un telefono che non lo dice ancora. */
+    val glassAt: Long = 0,
 ) {
     private fun start(today: LocalDate, zone: ZoneId) = at(today, if (today == day) from else dawn, zone)
 
@@ -333,6 +356,15 @@ data class WaterPlan(
 
     /** Di [mine], quello che di là non hanno ancora: il resto è già qui dentro, o ripete una bevuta che c'è già. */
     fun lacks(mine: List<Drink>, zone: ZoneId = ZoneId.systemDefault()): List<Drink> = mine.filter { drinks.with(it, zone) !== drinks }
+
+    /** Il bicchiere scelto qui, adesso; null se è già quello. */
+    fun choose(ml: Int, now: Long): Glass? = if (ml == glass || ml !in WaterSettings.GLASS) null else Glass(ml, Glass.after(glassAt, now))
+
+    /** Mette al suo posto il bicchiere scelto qui, finché di là non lo sanno. */
+    fun plus(mine: Glass?): WaterPlan = lacks(mine)?.let { copy(glass = it.ml, glassAt = it.at) } ?: this
+
+    /** Il bicchiere scelto qui, se di là non l'hanno ancora: arrivato, o superato da una scelta più recente, smette di essere nostro. */
+    fun lacks(mine: Glass?): Glass? = mine?.takeIf { it.at > glassAt }
 
     /** La stessa giornata vista da [today]: se è già domani e dal telefono non è arrivato niente, si riparte dall'obiettivo e dall'ora di sempre. */
     fun rolled(today: LocalDate): WaterPlan = if (today <= day) this else copy(day = today, goal = base, from = dawn, sweatAt = null, sweat = 0)
