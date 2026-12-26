@@ -29,6 +29,7 @@ import com.google.android.gms.wearable.PutDataRequest
 import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
 import io.github.hackerinotrollerino.fulcro.core.Drink
+import io.github.hackerinotrollerino.fulcro.core.Glass
 import io.github.hackerinotrollerino.fulcro.core.Ring
 import io.github.hackerinotrollerino.fulcro.core.Water
 import io.github.hackerinotrollerino.fulcro.core.WaterCall
@@ -73,6 +74,8 @@ object WaterWatch {
     /** L'ultima giornata ricevuta, senza quello segnato qui. */
     private var received: WaterPlan? = null
     private var mine: List<Drink> = emptyList()
+    /** Il bicchiere scelto qui e non ancora tornato dal telefono. Con un telefono non aggiornato resta qui, e continua a valere. */
+    private var chosen: Glass? = null
     /** Le capacità già dichiarate al telefono, vere o false. */
     private val announced = mutableMapOf<String, Boolean>()
     private val beside = MutableStateFlow<Boolean?>(null)
@@ -107,11 +110,12 @@ object WaterWatch {
             val part = one.split(',').takeIf { it.size in 2..3 } ?: return@mapNotNull null
             Drink(part[0].toLongOrNull() ?: return@mapNotNull null, part[1].toIntOrNull() ?: return@mapNotNull null, auto = part.size == 3)
         }
+        chosen = prefs.getString("bicchiere", null)?.split(',')?.let { Glass(it.getOrNull(1)?.toIntOrNull() ?: return@let null, it[0].toLongOrNull() ?: return@let null) }
         Body.open(app)
         merge()
     }
 
-    private fun merge() { current.value = received?.rolled(LocalDate.now())?.plus(mine)?.seen(Body.move.value) }
+    private fun merge() { current.value = received?.rolled(LocalDate.now())?.plus(mine)?.plus(chosen)?.seen(Body.move.value) }
 
     /** Una giornata nuova dal telefono. Quello che ha già dentro smette di essere solo nostro: se di là si toglie, sparisce anche qui. */
     @Synchronized fun receive(bytes: ByteArray) {
@@ -125,11 +129,20 @@ object WaterWatch {
         if (last.at != known.at) shown = false
         if (last != known) ring = last
         received = fresh
+        chosen = fresh.lacks(chosen)
         keep(fresh.lacks(mine))
     }
 
     /** Segna una bevuta: vale subito qui, e parte per il telefono appena si può. */
     @Synchronized fun drink(ml: Int, at: Long = now()) = add(Drink(at, ml))
+
+    /** Cambia la quantità del tasto principale: come una bevuta, vale subito qui e parte per il telefono appena si può. */
+    @Synchronized fun choose(ml: Int) {
+        val new = current.value?.choose(ml, now()) ?: return
+        chosen = new
+        keep(mine)
+        scope.launch { send(new) }
+    }
 
     private fun add(drink: Drink) {
         keep(mine + drink)
@@ -142,6 +155,7 @@ object WaterWatch {
         prefs.edit {
             putString("giornata", received?.let { Wire.encode(it).decodeToString() })
             putString("bevute", mine.joinToString(";") { "${it.at},${it.ml}${if (it.auto) ",a" else ""}" })
+            putString("bicchiere", chosen?.let { "${it.at},${it.ml}" })
         }
         settle()
     }
@@ -172,6 +186,7 @@ object WaterWatch {
     private val data: DataClient get() = Wearable.getDataClient(app)
 
     private suspend fun send(drink: Drink) = put(Wire.path(drink), Wire.encode(drink), true)
+    private suspend fun send(glass: Glass) = put(Wire.path(glass), Wire.encode(glass), true)
 
     internal suspend fun put(path: String, bytes: ByteArray, urgent: Boolean): Boolean = runCatching {
         data.putDataItem(PutDataRequest.create(path).setData(bytes).apply { if (urgent) setUrgent() }).await()
@@ -186,6 +201,7 @@ object WaterWatch {
             synchronized(this) { if (arrivals == before) found.forEach(::receive) }
         }.onFailure { Log.i(TAG, "Giornata non raggiungibile: ${it.message}") }
         mine.forEach { send(it) }
+        chosen?.let { send(it) }
         look()
         Body.register()
         moved()

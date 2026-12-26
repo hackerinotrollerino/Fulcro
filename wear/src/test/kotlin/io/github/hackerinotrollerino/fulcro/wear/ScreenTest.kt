@@ -4,11 +4,13 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.os.SystemClock
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -19,15 +21,21 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import io.github.hackerinotrollerino.fulcro.core.Drink
 import io.github.hackerinotrollerino.fulcro.core.Phase
+import io.github.hackerinotrollerino.fulcro.core.Water
 import io.github.hackerinotrollerino.fulcro.core.WaterPlan
 import io.github.hackerinotrollerino.fulcro.core.WatchView
 import java.io.File
@@ -155,11 +163,39 @@ class ScreenTest(private val px: Int, private val scale: Float) {
         val now = day.atTime(9, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         val plan = WaterPlan(true, day, 2000, 2000, 250, 8 * 60, 22 * 60, listOf(Drink(now - 600_000, 500)))
         assertEquals("A buon ritmo: mancano 6 bicchieri", plan.mood(now))
-        compose.setContent { WatchTheme { Column(Modifier.background(Color.Black).verticalScroll(rememberScrollState())) { Today(plan, now, 500, 2000, (px / 2).dp) { }; Column(Modifier.padding(horizontal = 24.dp)) { Doses(250) { } } } } }
+        compose.setContent { WatchTheme { Column(Modifier.background(Color.Black).verticalScroll(rememberScrollState())) { Today(plan, now, 500, 2000, (px / 2).dp) { }; Column(Modifier.padding(horizontal = 24.dp)) { Doses(250) { }; ChangeGlass(250) { } } } } }
         compose.waitForIdle()
         shot("acqua")
         whole(scrolls = true)
+        compose.onNodeWithText("Cambia bicchiere").performScrollTo()
+        shot("acqua-altro")
         assertTrue("I numeri vanno a capo", texts().filter { it.config[SemanticsProperties.Text].joinToString("") in setOf("150", "330", "500") }.also { assertEquals(3, it.size) }.all { layout(it).lineCount == 1 })
+    }
+
+    @Test fun `il bicchiere si sceglie con un tocco, e quello attuale c'è anche se è insolito`() {
+        var glass by mutableStateOf(1000)
+        var open by mutableStateOf(0)
+        val picked = mutableListOf<Int>()
+        compose.setContent { WatchTheme { if (open == 0) ChangeGlass(glass) { open++ } else key(glass) { Box(Modifier.background(Color.Black)) { Glasses(glass) { picked += it } } } } }
+        whole()
+        compose.onNodeWithText("Cambia bicchiere").performClick()
+        val chosen = SemanticsMatcher.expectValue(SemanticsProperties.Selected, true)
+        for (now in listOf(1000, 275, 250)) {
+            glass = now
+            compose.waitForIdle()
+            shot("bicchieri-$now")
+            whole(scrolls = true)
+            compose.onNode(chosen).assert(hasContentDescription(Water.amount(now)))
+            picked.clear()
+            for (ml in Water.glasses(now)) {
+                val button = compose.onNode(hasContentDescription(Water.amount(ml)) and hasClickAction()).performScrollTo()
+                val size = button.fetchSemanticsNode().size
+                assertTrue("$ml a $px px, testo $scale: $size", size.width >= 96 && size.height >= 96)
+                button.performClick()
+            }
+            assertEquals(Water.glasses(now), picked)
+            shot("bicchieri-$now-fondo")
+        }
     }
 
     companion object {
