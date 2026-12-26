@@ -30,6 +30,12 @@ class DataUseActivity : ComponentActivity() {
                         }
                     }
                     item {
+                        Group("Se conti il tempo su Instagram") {
+                            row("Dati di utilizzo", "Minuti, aperture e orari di Instagram, letti da Android. Le altre app non vengono guardate.", Segni.Cronometro, Tint.TWO)
+                            row("Accessibilità", "Serve solo per accorgersi che apri Instagram e mostrare la pausa. Non ha il permesso di leggere cosa c'è sullo schermo.", Segni.Occhio, Tint.ONE)
+                        }
+                    }
+                    item {
                         Group("Dove stanno") {
                             row("Solo sui tuoi dispositivi", "Allenamenti, sintomi, battito e acqua restano su telefono e orologio. Fulcro non ha un server e non ha pubblicità.", Segni.Scudo, Tint.ONE)
                             row("Le copie le decidi tu", "Una copia esce dal telefono solo se la salvi, o se scegli una cartella per quelle automatiche.", Segni.Cartella, Tint.TWO)

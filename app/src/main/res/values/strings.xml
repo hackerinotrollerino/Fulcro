@@ -6,4 +6,7 @@
     <string name="widget_aggiungi">Segna un bicchiere</string>
     <string name="scorciatoia_bevuto">Ho bevuto</string>
     <string name="scorciatoia_bevuto_lunga">Ho bevuto un bicchiere</string>
+    <string name="guardia_nome">Fulcro: pausa prima di Instagram</string>
+    <string name="guardia_breve">Un respiro quando apri Instagram</string>
+    <string name="guardia_descrizione">Quando apri Instagram, Fulcro mostra una pausa di pochi secondi e ti chiede se vuoi entrare davvero.\n\nRiceve solo i cambi di schermata di Instagram. Non ha il permesso di leggere cosa c\'è sullo schermo, non riceve niente dalle altre app e non manda niente in rete.\n\nSi accende e si spegne anche da Fulcro, in Cura.</string>
 </resources>

@@ -17,6 +17,7 @@ import io.github.hackerinotrollerino.fulcro.core.Feel
 import io.github.hackerinotrollerino.fulcro.core.HeartSample
 import io.github.hackerinotrollerino.fulcro.core.Plan
 import io.github.hackerinotrollerino.fulcro.core.Reading
+import io.github.hackerinotrollerino.fulcro.core.ScrollSettings
 import io.github.hackerinotrollerino.fulcro.core.SessionRecord
 import io.github.hackerinotrollerino.fulcro.core.SessionRunner
 import io.github.hackerinotrollerino.fulcro.core.Shade
@@ -30,6 +31,8 @@ import io.github.hackerinotrollerino.fulcro.core.SymptomRecord
 import io.github.hackerinotrollerino.fulcro.core.Water
 import io.github.hackerinotrollerino.fulcro.core.WaterSettings
 import io.github.hackerinotrollerino.fulcro.core.drink
+import io.github.hackerinotrollerino.fulcro.core.scrollGate
+import io.github.hackerinotrollerino.fulcro.core.scrollLimit
 import io.github.hackerinotrollerino.fulcro.core.skinCheck
 import io.github.hackerinotrollerino.fulcro.core.skinExtra
 import io.github.hackerinotrollerino.fulcro.core.skinRoutine
@@ -40,6 +43,8 @@ import io.github.hackerinotrollerino.fulcro.core.undrink
 import io.github.hackerinotrollerino.fulcro.dati.Copies
 import io.github.hackerinotrollerino.fulcro.dati.Health
 import io.github.hackerinotrollerino.fulcro.dati.Local
+import io.github.hackerinotrollerino.fulcro.schermo.Gate
+import io.github.hackerinotrollerino.fulcro.schermo.Usage
 import io.github.hackerinotrollerino.fulcro.updates.UpdateState
 import io.github.hackerinotrollerino.fulcro.updates.Updater
 import java.io.File
@@ -93,6 +98,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun refresh() {
         today = LocalDate.now()
         nudged = Nudges.allowed(getApplication())
+        lookScroll()
         Nudges.clear(getApplication())
         Nudges.schedule(getApplication(), data)
         // Una sessione di ieri non si riprende: si chiude con quello che c'è.
@@ -157,6 +163,27 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun skinCheck(check: SkinCheck) = update { it.skinCheck(check) }
     fun skinUncheck(day: LocalDate) = update { it.skinUncheck(day) }
     fun skinExtra(day: LocalDate, extra: SkinExtra, on: Boolean) = update { if (on) it.skinExtra(day, extra) else it.skinUnextra(day, extra) }
+
+    // ---- Instagram
+    /** Instagram è installato. */
+    var scrollHere by mutableStateOf(false)
+        private set
+    /** Android lascia leggere quanto si usa. */
+    var scrollSeen by mutableStateOf(false)
+        private set
+    /** Il servizio che mostra la pausa è acceso. */
+    var scrollReady by mutableStateOf(false)
+        private set
+    private fun lookScroll() {
+        val app = getApplication<FulcroApp>()
+        scrollHere = Usage.installed(app)
+        scrollSeen = Usage.granted(app)
+        scrollReady = Gate.ready(app)
+        if (scrollSeen) viewModelScope.launch { fulcro.collectScroll() }
+    }
+    fun scroll(change: (ScrollSettings) -> ScrollSettings) = update { it.copy(scroll = change(it.scroll)) }
+    fun scrollGate(on: Boolean) = update { it.scrollGate(today, on) }
+    fun scrollLimit(minutes: Int?) = update { it.scrollLimit(today, minutes) }
 
     // ---- Sessione
     val runner get() = workout.runner

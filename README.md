@@ -1,6 +1,6 @@
 # Fulcro
 
-App Android personale per allenarsi in casa e prendersi cura di sé: esercizi a corpo libero o con oggetti comuni, acqua e pelle, con compagna per Pixel Watch.
+App Android personale per allenarsi in casa e prendersi cura di sé: esercizi a corpo libero o con oggetti comuni, acqua, pelle e tempo su Instagram, con compagna per Pixel Watch.
 
 - 39 esercizi, dalle flessioni ai burpee, con un robot 3D ruotabile che mostra ogni posizione e accende i muscoli al lavoro
 - Test iniziale che decide il livello di partenza, poi varianti sempre più impegnative
@@ -15,6 +15,7 @@ App Android personale per allenarsi in casa e prendersi cura di sé: esercizi a 
 - L'orologio avvisa da solo, anche lontano dal telefono: tace se dormi o è in carica, e si adatta a quando ti svegli davvero. Sull'orologio un widget accanto al quadrante, con il tasto per segnare un bicchiere, e un dato per il quadrante; sul telefono widget e scorciatoia
 - Pelle: una routine di pochi passi, mattina e sera, costruita su poche domande. Viso, labbra, barba e capelli. Protezione solare solo nei mesi in cui serve, un trattamento alla volta introdotto piano, e uno stop se irrita o se c'è già una cura del medico
 - Per la pelle anche una guida: cosa cercare in etichetta, le abitudini con quanto sono solide le prove, i miti, i segnali da far vedere al medico. Avviso mattina e sera, anche al polso, con il tasto "Fatto"
+- Instagram: quanto tempo se ne va, in che ore e perché. Un respiro prima di entrare, con "Lascia stare" sempre a portata e qualcosa da fare al suo posto, scelto fra quello che quel giorno manca (sessione, acqua, pelle, sonno). Limite al giorno scelto da te: abbassarlo vale subito, alzarlo da domani
 - Promemoria all'ora in cui ti alleni di solito, mai se la sessione è già fatta
 - Aggiornamenti automatici dalle release di questo repository
 
@@ -35,6 +36,17 @@ Il rapporto fra calorie e sudore, il 25% e il mezzo litro per il caldo sono scel
 
 Le due settimane di sola base, le tappe del trattamento sera per sera, la settimana di pausa quando irrita e l'ordine delle abitudini sono scelte di Fulcro: mettono insieme più fonti, nessuna le prescrive così.
 
+### Da dove viene la pausa prima di Instagram
+
+- Il respiro e la possibilità di rinunciare: [PNAS 2023](https://pmc.ncbi.nlm.nih.gov/articles/PMC9974409), 280 persone per sei settimane con l'app one sec. Il 36% delle aperture finisce in una rinuncia e i tentativi calano del 37%. Conta soprattutto poter dire di no; l'attesa aiuta, un messaggio da solo no. Non c'era un gruppo di confronto, e uno degli autori ha creato l'app.
+- Nel tempo: [CHI 2024](https://doi.org/10.1145/3613904.3642370), 1.039 persone. Si apre meno e con più intenzione, ma l'effetto dura finché la pausa c'è.
+- Il limite scelto da sé: [Digital Addiction](https://www.nber.org/papers/w28936), esperimento con circa 2.000 persone. 22 minuti al giorno di social in meno, per dodici settimane; sull'umore nessun cambiamento chiaro.
+- Le idee vengono da app che lo fanno già: [one sec](https://one-sec.app) (respiro, e pausa che ritorna), [ScreenZen](https://www.screenzen.co) (il motivo, le alternative), [StayFree](https://stayfreeapps.com) (limite al giorno e per ogni ingresso), ActionDash (ore e confronto fra settimane), [Scrolless](https://github.com/DuarteBarbosaDev/Scrolless) e [Opal](https://opalapp.com). Nessun codice preso da loro.
+
+I secondi del respiro, i minuti per ogni motivo e il limite proposto, un quarto in meno di adesso, sono scelte di Fulcro.
+
+Servono due permessi, da dare a mano nelle impostazioni di Android. *Dati sull'utilizzo delle app*, per contare: Fulcro tiene solo gli eventi di Instagram. *Accessibilità*, per mostrare la pausa: il servizio riceve solo i cambi di schermata di Instagram e non chiede di leggere lo schermo ([configurazione](app/src/main/res/xml/guardia.xml)). Instagram aperto dal browser non si vede. Fulcro non è collegato a Instagram né a Meta.
+
 I dati di allenamento e di salute restano sui dispositivi dell'utente. Una copia si può salvare a mano, oppure da sola ogni settimana in una cartella scelta dall'utente.
 
 **Fulcro non è un dispositivo medico e non sostituisce il parere di un medico.**
@@ -50,7 +62,7 @@ Dalla [release più recente](https://github.com/hackerinotrollerino/Fulcro/relea
 
 | Cartella | Contenuto |
 |---|---|
-| `core` | Regole di sicurezza, pianificatore, analisi, svolgimento della sessione, idratazione, cura della pelle. Kotlin puro, con test |
+| `core` | Regole di sicurezza, pianificatore, analisi, svolgimento della sessione, idratazione, cura della pelle, tempo su Instagram. Kotlin puro, con test |
 | `app` | App del telefono (Compose, Filament, Connessione Salute): dati, sessione e schermate. Con test |
 | `wear` | App dell'orologio (Compose per Wear OS, Health Services) |
 | `updates` | Aggiornamento automatico, comune ai due |

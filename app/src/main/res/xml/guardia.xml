@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Il minimo che serve: solo Instagram, solo i cambi di schermata, e niente accesso a cosa c'è scritto. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:canRetrieveWindowContent="false"
+    android:description="@string/guardia_descrizione"
+    android:notificationTimeout="50"
+    android:packageNames="com.instagram.android,com.instagram.lite"
+    android:settingsActivity="io.github.hackerinotrollerino.fulcro.MainActivity"
+    android:summary="@string/guardia_breve" />

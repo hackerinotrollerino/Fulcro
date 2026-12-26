@@ -7,11 +7,13 @@ import io.github.hackerinotrollerino.fulcro.avvisi.Nudges
 import io.github.hackerinotrollerino.fulcro.avvisi.SkinNudges
 import io.github.hackerinotrollerino.fulcro.avvisi.WaterNudges
 import io.github.hackerinotrollerino.fulcro.core.Vitality
+import io.github.hackerinotrollerino.fulcro.core.scrolled
 import io.github.hackerinotrollerino.fulcro.dati.Diary
 import io.github.hackerinotrollerino.fulcro.dati.Health
 import io.github.hackerinotrollerino.fulcro.dati.Store
 import io.github.hackerinotrollerino.fulcro.orologio.WatchLink
 import io.github.hackerinotrollerino.fulcro.orologio.WaterLink
+import io.github.hackerinotrollerino.fulcro.schermo.Usage
 import io.github.hackerinotrollerino.fulcro.sessione.PhoneClock
 import io.github.hackerinotrollerino.fulcro.sessione.PhoneSide
 import io.github.hackerinotrollerino.fulcro.sessione.Workout
@@ -50,7 +52,15 @@ class FulcroApp : Application() {
             // Dopo un aggiornamento o un riavvio l'orologio aspetta la giornata di oggi.
             runCatching { WaterNudges.changed(this, diary.data) }.onFailure { Log.e("Fulcro", "Acqua non aggiornata", it) }
             runCatching { SkinNudges.changed(this, diary.data) }.onFailure { Log.e("Fulcro", "Avvisi della pelle non aggiornati", it) }
+            // Android dimentica gli eventi dopo qualche giorno: si copiano ogni volta che si può.
+            scope.launch { collectScroll() }
         }
+    }
+
+    /** Mette nel diario quanto è stato aperto Instagram. */
+    suspend fun collectScroll() {
+        val fresh = withContext(Dispatchers.IO) { runCatching { Usage.read(this@FulcroApp) }.onFailure { Log.w("Fulcro", "Uso di Instagram non letto", it) }.getOrDefault(emptyMap()) }
+        if (diary.data.scrolled(fresh) !== diary.data) diary.update { it.scrolled(fresh) }
     }
 
     private var sending: Job? = null
