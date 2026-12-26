@@ -112,6 +112,16 @@
             </intent-filter>
         </receiver>
 
+        <!-- La cura della pelle: la sveglia e i tasti della notifica. -->
+        <receiver android:name=".avvisi.SkinReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
         <receiver
             android:name=".avvisi.WaterWidget"
             android:exported="false"

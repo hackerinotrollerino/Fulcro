@@ -105,6 +105,13 @@ data class AppData(
     val moves: Map<LocalDate, Move> = emptyMap(),
     /** Il peso letto da Connessione Salute: quello scritto a mano sta in [water] e vince. */
     val kilos: Int? = null,
+    val skin: SkinSettings = SkinSettings(),
+    /** I passi della cura della pelle segnati, giorno per giorno. */
+    val skinDone: Map<LocalDate, Set<SkinStep>> = emptyMap(),
+    /** Come stava la pelle, una volta a settimana, dal più vecchio. */
+    val skinChecks: List<SkinCheck> = emptyList(),
+    /** Shampoo, rasature e il resto che non si fa ogni giorno, dal più vecchio. */
+    val skinEvents: List<SkinEvent> = emptyList(),
 ) {
     /** Mediana recente del battito a riposo: serve per leggere la fatica. */
     fun restingHr(today: LocalDate): Int? =
@@ -178,6 +185,10 @@ data class AppData(
         activities = activities.filter { it.end > it.start && it.end - it.start < 24 * 3_600_000L },
         moves = moves.filterValues { (it.steps ?: 0) in 0..200_000 && (it.kcal ?: 0) in 0..20_000 },
         kilos = kilos?.takeIf { it in WaterSettings.KILOS },
+        skin = skin.clean(),
+        skinDone = skinDone.filterValues { it.isNotEmpty() },
+        skinChecks = skinChecks.sortedBy { it.date },
+        skinEvents = skinEvents.sortedBy { it.date },
     )
 
     fun toJson(): String = json.encodeToString(serializer(), this)

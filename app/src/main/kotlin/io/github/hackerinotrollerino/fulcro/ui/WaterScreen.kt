@@ -78,7 +78,7 @@ private fun thousands(value: Int) = "%,d".format(Locale.ITALIAN, value)
 
 /** L'ora, aggiornata ogni mezzo minuto finché la schermata è aperta. */
 @Composable
-private fun rememberNow(): Long {
+fun rememberNow(): Long {
     val now by produceState(System.currentTimeMillis()) { while (true) { delay(30_000); value = System.currentTimeMillis() } }
     return now
 }
@@ -105,7 +105,7 @@ fun WaterCard(model: AppModel, onOpen: () -> Unit) {
 }
 
 @Composable
-fun WaterScreen(model: AppModel, padding: PaddingValues, onSettings: () -> Unit) {
+fun WaterScreen(model: AppModel, padding: PaddingValues, areas: @Composable () -> Unit, onSettings: () -> Unit) {
     val d = model.data
     val today = model.today
     val context = LocalContext.current
@@ -116,7 +116,8 @@ fun WaterScreen(model: AppModel, padding: PaddingValues, onSettings: () -> Unit)
     var other by remember { mutableStateOf(false) }
     var how by remember { mutableStateOf(false) }
     var beside by remember { mutableStateOf(false) }
-    Page("Acqua", padding) {
+    Page("Cura", padding) {
+        item("aree") { areas() }
         item("oggi") {
             Panel {
                 Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {

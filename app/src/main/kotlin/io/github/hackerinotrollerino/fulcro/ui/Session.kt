@@ -357,7 +357,7 @@ private fun Summary(model: AppModel, r: SessionRunner, s: SessionState) {
                 if (beats.isNotEmpty()) Figure("${beats.average().toInt()}", "battito medio", Tint.THREE, Modifier.weight(1.2f))
                 model.kcal?.let { Figure("$it", "calorie", Tint.TWO, Modifier.weight(1f)) }
             }
-            if (r.records.isNotEmpty()) Refill(model, r.startedAt)
+            if (r.records.isNotEmpty()) { Refill(model, r.startedAt); AfterSweat(model) }
             if (s.holds > 0) Panel(color = MaterialTheme.colorScheme.errorContainer) {
                 Text("Hai superato il limite ${n(s.holds, "volta", "volte")}. Resta seduto finché il battito scende.", style = MaterialTheme.typography.bodyLarge)
             }

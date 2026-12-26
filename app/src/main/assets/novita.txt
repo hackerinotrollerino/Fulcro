@@ -1,5 +1,1 @@
-Arriva Acqua: Fulcro ti dice quanto bere e ti avvisa al polso quando è ora. L'obiettivo cambia con allenamenti, calorie, passi e caldo.
-
-Per iniziare apri Fulcro sull'orologio e accetta i permessi. Poi, sul telefono, collega peso e movimento da Acqua, in "Avvisi e quantità".
-
-Sull'orologio puoi aggiungere il widget Acqua accanto al quadrante: scorri verso sinistra, tieni premuto, tocca + e scegli Acqua. Un tocco e il bicchiere è segnato.
+In Cura ora Acqua è a sinistra e si apre per prima. Pelle è a destra.

@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.hackerinotrollerino.fulcro.avvisi.Nudges
+import io.github.hackerinotrollerino.fulcro.avvisi.SkinNudges
 import io.github.hackerinotrollerino.fulcro.avvisi.WaterNudges
 import io.github.hackerinotrollerino.fulcro.core.AppData
 import io.github.hackerinotrollerino.fulcro.core.BackupException
@@ -19,11 +20,22 @@ import io.github.hackerinotrollerino.fulcro.core.Reading
 import io.github.hackerinotrollerino.fulcro.core.SessionRecord
 import io.github.hackerinotrollerino.fulcro.core.SessionRunner
 import io.github.hackerinotrollerino.fulcro.core.Shade
+import io.github.hackerinotrollerino.fulcro.core.SkinCheck
+import io.github.hackerinotrollerino.fulcro.core.SkinExtra
+import io.github.hackerinotrollerino.fulcro.core.SkinMoment
+import io.github.hackerinotrollerino.fulcro.core.SkinSettings
+import io.github.hackerinotrollerino.fulcro.core.SkinStep
 import io.github.hackerinotrollerino.fulcro.core.Symptom
 import io.github.hackerinotrollerino.fulcro.core.SymptomRecord
 import io.github.hackerinotrollerino.fulcro.core.Water
 import io.github.hackerinotrollerino.fulcro.core.WaterSettings
 import io.github.hackerinotrollerino.fulcro.core.drink
+import io.github.hackerinotrollerino.fulcro.core.skinCheck
+import io.github.hackerinotrollerino.fulcro.core.skinExtra
+import io.github.hackerinotrollerino.fulcro.core.skinRoutine
+import io.github.hackerinotrollerino.fulcro.core.skinStep
+import io.github.hackerinotrollerino.fulcro.core.skinUncheck
+import io.github.hackerinotrollerino.fulcro.core.skinUnextra
 import io.github.hackerinotrollerino.fulcro.core.undrink
 import io.github.hackerinotrollerino.fulcro.dati.Copies
 import io.github.hackerinotrollerino.fulcro.dati.Health
@@ -91,6 +103,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { fulcro.water.collect(); fulcro.water.look(); fulcro.water.lookBeside() }
         // A mezzanotte la giornata cambia anche se non cambia nessun dato.
         WaterNudges.changed(getApplication(), data)
+        SkinNudges.changed(getApplication(), data)
         viewModelScope.launch { copies = withContext(Dispatchers.IO) { copyState() } }
         viewModelScope.launch { if (Updater.state.value !is UpdateState.Ready) Updater.prepare(getApplication()) }
     }
@@ -134,6 +147,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun water(change: (WaterSettings) -> WaterSettings) = update { it.copy(water = change(it.water)) }
     fun shade(shade: Shade) = update { it.copy(shades = it.shades + (today to shade)) }
     fun hot(on: Boolean) = update { it.copy(hot = if (on) it.hot + today else it.hot - today) }
+
+    // ---- Pelle
+    /** La scheda da aprire, chiesta da una notifica. */
+    var openSkin by mutableStateOf(false)
+    fun skin(change: (SkinSettings) -> SkinSettings) = update { it.copy(skin = change(it.skin)) }
+    fun skinStep(day: LocalDate, step: SkinStep, on: Boolean) = update { it.skinStep(day, step, on) }
+    fun skinRoutine(day: LocalDate, moment: SkinMoment) = update { it.skinRoutine(day, moment) }
+    fun skinCheck(check: SkinCheck) = update { it.skinCheck(check) }
+    fun skinUncheck(day: LocalDate) = update { it.skinUncheck(day) }
+    fun skinExtra(day: LocalDate, extra: SkinExtra, on: Boolean) = update { if (on) it.skinExtra(day, extra) else it.skinUnextra(day, extra) }
 
     // ---- Sessione
     val runner get() = workout.runner
