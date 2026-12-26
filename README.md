@@ -72,4 +72,6 @@ Test: `./gradlew :core:test :app:testDebugUnitTest`. Test, lint e compilazione g
 
 L'APK di rilascio contiene solo le librerie arm64. Per provarlo su un emulatore x86_64: `./gradlew :app:assembleRelease -Pfulcro.emulatore=1`.
 
+Per lavorare sul codice: [CONTRIBUTING.md](CONTRIBUTING.md). Ultimo audit, con voto e proposte: [docs/audit-0.10.0](docs/audit-0.10.0/Report.md).
+
 Materiali di terzi: [CREDITI.md](CREDITI.md).
