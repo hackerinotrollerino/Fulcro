@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- La sessione va avanti anche fuori dall'app. Il tipo "health" chiede un permesso di sensore: questo è il più innocuo e non si concede a mano. -->
@@ -24,7 +25,12 @@
     <uses-permission android:name="android.permission.health.WRITE_EXERCISE" />
     <uses-permission android:name="android.permission.health.WRITE_HEART_RATE" />
 
+    <!-- Per il tempo su Instagram. Lo concede l'utente dalle impostazioni: Fulcro guarda solo gli eventi di quell'app. -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
+
     <queries>
+        <package android:name="com.instagram.android" />
+        <package android:name="com.instagram.lite" />
         <package android:name="com.google.android.apps.healthdata" />
         <!-- L'app del Pixel Watch, da dove si sistemano i widget dell'orologio. -->
         <package android:name="com.google.android.apps.wear.companion" />
@@ -91,6 +97,29 @@
             android:name=".sessione.SessionService"
             android:exported="false"
             android:foregroundServiceType="health" />
+
+        <!-- La pausa davanti a Instagram. Un compito a parte e fuori dalle recenti: chiudendola si torna dove si era. -->
+        <activity
+            android:name=".schermo.PauseActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:taskAffinity="" />
+
+        <!-- Si accorge che si apre Instagram. Cosa può vedere è scritto in res/xml/guardia.xml. -->
+        <service
+            android:name=".schermo.ScrollGuard"
+            android:exported="false"
+            android:label="@string/guardia_nome"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/guardia" />
+        </service>
 
         <!-- Promemoria: riavvio, aggiornamento e cambio d'ora rimettono a posto la sveglia. -->
         <receiver android:name=".avvisi.NudgeReceiver" android:exported="false">

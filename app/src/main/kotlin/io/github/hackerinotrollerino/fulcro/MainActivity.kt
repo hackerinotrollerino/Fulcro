@@ -48,6 +48,7 @@ import io.github.hackerinotrollerino.fulcro.ui.FulcroTheme
 import io.github.hackerinotrollerino.fulcro.ui.HealthScreen
 import io.github.hackerinotrollerino.fulcro.ui.LocalStage
 import io.github.hackerinotrollerino.fulcro.ui.ProfileScreen
+import io.github.hackerinotrollerino.fulcro.ui.ScrollScreen
 import io.github.hackerinotrollerino.fulcro.ui.Segni
 import io.github.hackerinotrollerino.fulcro.ui.SelfTestScreen
 import io.github.hackerinotrollerino.fulcro.ui.SessionScreen
@@ -79,7 +80,7 @@ private const val AVVISI_ACQUA = "avvisi-acqua"
 private const val PROFILO_PELLE = "profilo-pelle"
 
 /** Le parti della scheda Cura. */
-private enum class Care(val label: String) { ACQUA("Acqua"), PELLE("Pelle") }
+private enum class Care(val label: String) { ACQUA("Acqua"), PELLE("Pelle"), INSTAGRAM("Instagram") }
 
 class MainActivity : ComponentActivity() {
     private val stage = lazy(LazyThreadSafetyMode.NONE) { Stage(this) }
@@ -177,12 +178,13 @@ private fun Root(model: AppModel) {
             places.SaveableStateProvider(tab) {
                 Box(Modifier.arrive(tab)) {
                     when (tab) {
-                        Tab.OGGI -> TodayScreen(model, padding, start, { open = listOf(SALUTE) }, { show(Care.ACQUA) }, { if (Skin.ready(model.data)) show(Care.PELLE) else open = listOf(PROFILO_PELLE) }) { testing = true }
+                        Tab.OGGI -> TodayScreen(model, padding, start, { open = listOf(SALUTE) }, { show(Care.ACQUA) }, { if (Skin.ready(model.data)) show(Care.PELLE) else open = listOf(PROFILO_PELLE) }, { show(Care.INSTAGRAM) }) { testing = true }
                         Tab.CURA -> places.SaveableStateProvider(care) {
                             val areas = @Composable { Choice(Care.entries, care, { it.label }, { care = it }) }
                             when (care) {
                                 Care.PELLE -> SkinScreen(model, padding, areas) { open = listOf(PROFILO_PELLE) }
                                 Care.ACQUA -> WaterScreen(model, padding, areas) { open = listOf(AVVISI_ACQUA) }
+                                Care.INSTAGRAM -> ScrollScreen(model, padding, areas)
                             }
                         }
                         Tab.ESERCIZI -> ExerciseList(padding, start)

@@ -71,9 +71,10 @@ private const val SALUTE = "salute"
 private const val COPERTINA = "copertina"
 private const val PELLE = "pelle"
 private const val AVVISI = "avvisi"
+private const val INSTAGRAM = "instagram"
 
 @Composable
-fun TodayScreen(model: AppModel, padding: PaddingValues, onOpen: (Exercise) -> Unit, onHealth: () -> Unit, onWater: () -> Unit, onSkin: () -> Unit, onTest: () -> Unit) {
+fun TodayScreen(model: AppModel, padding: PaddingValues, onOpen: (Exercise) -> Unit, onHealth: () -> Unit, onWater: () -> Unit, onSkin: () -> Unit, onScroll: () -> Unit, onTest: () -> Unit) {
     val d = model.data
     val today = model.today
     val plan = remember(d, today) { d.plan(today) }
@@ -88,6 +89,9 @@ fun TodayScreen(model: AppModel, padding: PaddingValues, onOpen: (Exercise) -> U
             item("acqua") { WaterCard(model, onWater) }
             if (Skin.ready(d)) item(PELLE) { SkinCard(model, onSkin) }
             else if (PELLE !in d.hidden) item(PELLE) { Invite("Aggiungi la cura della pelle", "Poche domande e hai la tua routine: due o tre minuti, mattina e sera.", "Comincia", onSkin) { model.hide(PELLE) } }
+            if (model.scrollSeen && model.scrollHere) item(INSTAGRAM) { ScrollCard(model, onScroll) }
+            // Un invito alla volta.
+            else if (model.scrollHere && INSTAGRAM !in d.hidden && (Skin.ready(d) || PELLE in d.hidden)) item(INSTAGRAM) { Invite("Quanto tempo se ne va su Instagram?", "Fulcro lo conta, e ti dà un respiro prima di entrare.", "Vediamo", onScroll) { model.hide(INSTAGRAM) } }
             if (model.saveFailed) item("salvataggio") { Trouble("Non riesco a salvare", "Forse lo spazio sul telefono è finito. Finché non riesce, chiudendo l'app perdi le ultime modifiche.", "Riprova", model::retrySave) }
             model.broken.lastOrNull()?.takeIf { it.name !in d.hidden }?.let { file ->
                 item("illeggibile") { Trouble("Alcuni dati non si leggevano", "Quello che si leggeva è al suo posto. Il file di prima è da parte: lo trovi nel Profilo, in \"I tuoi dati\".", "Ho capito") { model.hide(file.name) } }
