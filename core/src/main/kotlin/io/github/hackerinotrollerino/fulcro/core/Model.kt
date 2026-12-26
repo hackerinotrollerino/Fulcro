@@ -66,6 +66,8 @@ data class Exercise(
     val mistakes: List<String>,
     /** Variante da padroneggiare prima di questa. */
     val easier: String? = null,
+    /** Solo di passaggio: chi fa le varianti più dure non la rivede. Le altre tornano sempre, anche a chi è forte. */
+    val stepping: Boolean = false,
 )
 
 /** Una serie eseguita. I valori del battito mancano se l'orologio non c'era. */
@@ -79,9 +81,15 @@ data class SetRecord(
     val rpe: Int? = null,
     val hrAvg: Int? = null,
     val hrPeak: Int? = null,
-    /** Calo del battito nel minuto dopo la serie. */
+    /** Calo del battito nel minuto dopo la serie: lo misuravano le versioni fino alla 0.6. */
     val recovery60: Int? = null,
     val overLimit: Boolean = false,
+    /** Calo del battito nel mezzo minuto dopo la serie: ci sta anche nei recuperi più corti. */
+    val recovery30: Int? = null,
+    /** Interrotta da un malessere o dal limite del battito: [done] è una stima. */
+    val stopped: Boolean = false,
+    /** La sessione a cui appartiene, con l'ora di inizio. */
+    val session: Long? = null,
 )
 
 /** Quelli [serious] fermano gli allenamenti finché non sono chiariti, gli altri alleggeriscono il giorno dopo. */

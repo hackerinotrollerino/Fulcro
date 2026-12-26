@@ -30,7 +30,9 @@ import com.google.android.filament.ToneMapper
 import com.google.android.filament.View
 import com.google.android.filament.Viewport
 import com.google.android.filament.android.UiHelper
+import com.google.android.filament.gltfio.Animator
 import com.google.android.filament.gltfio.AssetLoader
+import com.google.android.filament.gltfio.FilamentAsset
 import com.google.android.filament.gltfio.ResourceLoader
 import com.google.android.filament.gltfio.UbershaderProvider
 import com.google.android.filament.utils.Utils
@@ -38,13 +40,14 @@ import io.github.hackerinotrollerino.fulcro.core.Limb
 import io.github.hackerinotrollerino.fulcro.core.Plate
 import io.github.hackerinotrollerino.fulcro.core.Side
 import java.nio.ByteBuffer
+import java.nio.channels.Channels
+import kotlin.concurrent.thread
 import kotlin.math.IEEErem
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
 import kotlin.math.sqrt
-import kotlin.math.tan
 
 /** Cosa mostrare: l'animazione, i muscoli accesi, il lato per quelli che lavorano da una parte sola, e se il corpo sta fermo e gira soltanto. */
 data class Look(val clip: String, val tints: Map<Plate, Int>, val sides: Map<Plate, Side> = emptyMap(), val still: Boolean = false)
@@ -60,6 +63,10 @@ data class Paint(val floor: Int, val wall: Int, val mat: Int, val band: Int)
 class Stage(context: Context) : TextureView(context), Choreographer.FrameCallback {
     var speed = 1f
     var playing = true
+        set(value) { if (value != field) { field = value; wake() } }
+
+    /** Vero durante la sessione: il telefono resta acceso mezz'ora, e trenta fotogrammi al secondo bastano. */
+    var thrifty = false
 
     /** Vero quando la scena dell'esercizio richiesto e' davvero sullo schermo. */
     var ready by mutableStateOf(false)
@@ -67,10 +74,11 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
 
     /** Vero: il movimento prosegue fino alla posa più riconoscibile e lì si ferma, per guardare i muscoli. */
     var hold = false
+        set(value) { if (value != field) { field = value; wake() } }
 
     /** I muscoli da indicare, un punto per gruppo, e dove si trovano a ogni fotogramma. */
     var marked: List<Set<Plate>> = emptyList()
-        set(value) { if (value != field) { field = value; marks = emptyList() } }
+        set(value) { if (value != field) { field = value; marks = emptyList(); wake() } }
     var marks by mutableStateOf(emptyList<Mark>())
         private set
 
@@ -86,7 +94,9 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
 
     /** Pixel in alto e in basso coperti da comandi: il corpo si centra nello spazio che resta. */
     var coveredTop = 0
+        set(value) { if (value != field) { field = value; wake() } }
     var coveredBottom = 0
+        set(value) { if (value != field) { field = value; wake() } }
 
     /** Chiamato la prima volta che la vista viene girata con le dita. */
     var onTurn: (() -> Unit)? = null
@@ -105,7 +115,14 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
     private val ui = UiHelper(UiHelper.ContextErrorPolicy.DONT_CHECK)
     private var swapChain: SwapChain? = null
     private var released = false
-    private var shown = false
+    /** Attaccato alla finestra, e la finestra si vede. */
+    private var attached = false
+    private var visible = false
+    /** Vero se il prossimo fotogramma è già prenotato. */
+    private var running = false
+    /** Quanti fotogrammi restano da disegnare anche se niente si muove: quando arriva a zero il palco si ferma. */
+    private var pending = 0
+    private var lastDraw = 0L
 
     private val files = ResourceLoader(engine)
     private var loading = true
@@ -113,17 +130,16 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
     private var drawn = 0
     private var wanted: Look? = null
     private var paint: Paint? = null
-    private val asset = run {
-        val bytes = context.assets.open("fulcro.glb").use { it.readBytes() }
-        val buffer = ByteBuffer.allocateDirect(bytes.size).put(bytes).apply { flip() }
-        checkNotNull(loader.createAsset(buffer)) { "Modello 3D non leggibile" }.also {
-            check(files.asyncBeginLoad(it)) { "Texture 3D non leggibili" }
-        }
+
+    /** Il robot, una volta letto dal file. */
+    private class Actor(context: Context, val asset: FilamentAsset, engine: Engine) {
+        val glow = Glow(context, asset.instance.materialInstances)
+        val body = Body(context, asset, engine)
+        val animator: Animator = asset.instance.animator
+        val clips = (0 until animator.animationCount).associateBy { animator.getAnimationName(it) }
     }
-    private val glow = Glow(context, asset.instance.materialInstances)
-    private val body = Body(context, asset, engine)
-    private val animator = asset.instance.animator
-    private val clips = (0 until animator.animationCount).associateBy { animator.getAnimationName(it) }
+    private var actor: Actor? = null
+    private val main = Handler(Looper.getMainLooper())
 
     private var clip = 0
     private var time = 0f
@@ -185,19 +201,22 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
             })
             .build(engine, sun)
         scene.addEntity(sun)
-        val renderables = engine.renderableManager
-        for (e in asset.renderableEntities) {
-            val r = renderables.getInstance(e)
-            // Il riquadro della mesh e' quello della posa di partenza: con lo scheletro in moto taglierebbe pezzi.
-            renderables.setCulling(r, false)
-            renderables.setCastShadows(r, asset.getName(e) !in setOf("Pavimento", "Parete"))
-            renderables.setReceiveShadows(r, true)
+        // Il modello pesa 25 MB: si legge fuori dal thread principale, direttamente nel posto definitivo.
+        thread(name = "modello") {
+            val buffer = context.assets.open("fulcro.glb").use { input ->
+                val all = ByteBuffer.allocateDirect(input.available())
+                val channel = Channels.newChannel(input)
+                while (all.hasRemaining() && channel.read(all) >= 0) Unit
+                all.apply { flip() }
+            }
+            main.post { if (!released) born(buffer) }
         }
         ui.isOpaque = false
         ui.renderCallback = object : UiHelper.RendererCallback {
             override fun onNativeWindowChanged(surface: Surface) {
                 swapChain?.let(engine::destroySwapChain)
                 swapChain = engine.createSwapChain(surface, ui.swapChainFlags)
+                wake()
             }
 
             override fun onDetachedFromSurface() {
@@ -208,7 +227,8 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
 
             override fun onResized(width: Int, height: Int) {
                 view.viewport = Viewport(0, 0, width, height)
-                camera.setProjection(FOV.toDouble(), width.toDouble() / height, 0.05, 40.0, Camera.Fov.VERTICAL)
+                camera.setProjection(Framing.FOV.toDouble(), width.toDouble() / height, 0.05, 40.0, Camera.Fov.VERTICAL)
+                wake()
             }
         }
         ui.attachTo(this)
@@ -222,14 +242,53 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
         }
     }
 
+    /** Mette al mondo il robot, con l'aspetto chiesto mentre si leggeva il file. */
+    private fun born(buffer: ByteBuffer) {
+        val asset = checkNotNull(loader.createAsset(buffer)) { "Modello 3D non leggibile" }
+        check(files.asyncBeginLoad(asset)) { "Texture 3D non leggibili" }
+        val renderables = engine.renderableManager
+        for (e in asset.renderableEntities) {
+            val r = renderables.getInstance(e)
+            // Il riquadro della mesh e' quello della posa di partenza: con lo scheletro in moto taglierebbe pezzi.
+            renderables.setCulling(r, false)
+            renderables.setCastShadows(r, asset.getName(e) !in setOf("Pavimento", "Parete"))
+            renderables.setReceiveShadows(r, true)
+        }
+        actor = Actor(context, asset, engine).also { a ->
+            paint?.let { color(a, it) }
+            wanted?.let { cast(a, it, true) }
+        }
+        wake()
+    }
+
+    /** Da adesso il palco disegna di nuovo. Senza movimento si ferma da solo dopo pochi fotogrammi. */
+    private fun wake() {
+        pending = SETTLE
+        if (running || released || !attached || !visible) return
+        running = true
+        lastFrame = 0
+        Choreographer.getInstance().postFrameCallback(this)
+    }
+
+    private fun rest() {
+        running = false
+        Choreographer.getInstance().removeFrameCallback(this)
+    }
+
+    private fun cast(a: Actor, look: Look, fresh: Boolean) {
+        clip = a.clips.getValue(look.clip)
+        a.glow.aim(look.tints, look.sides, fresh)
+    }
+
     fun show(look: Look) {
         if (look == wanted) return
         val first = wanted?.clip != look.clip
         wanted = look
-        if (!first) return glow.aim(look.tints, look.sides, false)
-        clip = clips.getValue(look.clip)
-        time = 0f
+        wake()
+        actor?.let { cast(it, look, first) }
+        if (!first) return
         framing = Views.of(context, look.clip)
+        time = opening()
         faced = null
         startView()
         // La luce da studio sta sempre nello stesso posto rispetto a chi guarda.
@@ -240,7 +299,6 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
             (x * cos(a) + z * sin(a)).toFloat(), -0.74f, (-x * sin(a) + z * cos(a)).toFloat(),
         )
         ambient.turn(yaw)
-        glow.aim(look.tints, look.sides, true)
         if (drawn == 0) ready = false
     }
 
@@ -248,7 +306,12 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
     fun dress(colors: Paint) {
         if (colors == paint) return
         paint = colors
-        for (m in asset.instance.materialInstances) {
+        actor?.let { color(it, colors) }
+        wake()
+    }
+
+    private fun color(a: Actor, colors: Paint) {
+        for (m in a.asset.instance.materialInstances) {
             val c = when (m.name) {
                 "PAVIMENTO" -> colors.floor
                 "PARETE" -> colors.wall
@@ -264,12 +327,16 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
     fun strike() {
         playing = false
         time = framing.pose
-        zoom = 0.97f
+        zoom = Framing.THUMB_ZOOM
+        wake()
     }
+
+    /** Si parte dalla posa della miniatura che c'era al suo posto, così lo stacco non si vede. Il corpo fermo sta in piedi. */
+    private fun opening() = if (wanted?.still == true) 0f else framing.pose
 
     private fun startView() {
         yaw = if (wanted?.still == true) 0f else framing.yaw
-        pitch = if (wanted?.still == true) 4f else 14f
+        pitch = if (wanted?.still == true) 4f else Framing.PITCH
         zoom = 1f
         spin = 0f
         goal = null
@@ -284,36 +351,37 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
         close = null
         faced = null
         goalCenter = framing.center
-        goal = floatArrayOf(framing.yaw, 14f, 1f)
+        goal = floatArrayOf(framing.yaw, Framing.PITCH, 1f)
+        wake()
     }
 
     /** Gira da sola dove i muscoli si vedono meglio. I numeri dicono quanto conta ognuno. */
-    fun face(muscles: Map<Set<Plate>, Float>) { wish = muscles; faced = muscles }
+    fun face(muscles: Map<Set<Plate>, Float>) { wish = muscles; faced = muscles; wake() }
 
     /** Prova tutte le viste attorno al corpo. A parità sceglie quella più vicina all'inquadratura dell'esercizio. */
-    private fun seek(muscles: Map<Set<Plate>, Float>): FloatArray {
+    private fun seek(body: Body, muscles: Map<Set<Plate>, Float>): FloatArray {
         spin = 0f
         val total = muscles.values.sum()
         val sides = wanted!!.sides
         var best = -9f
-        var view = floatArrayOf(framing.yaw, 14f, 1f)
+        var view = floatArrayOf(framing.yaw, Framing.PITCH, 1f)
         for (p in listOf(4f, 14f, 30f, 50f)) for (i in 0 until 24) {
             val y = framing.yaw + i * 15f
             val d = toward(y, p)
             val seen = muscles.entries.sumOf { (plates, weight) -> (body.best(plates, d, sides).second.let { if (it > 0f) 0.2f + 0.8f * it else 0f } * weight).toDouble() }.toFloat() / total
             val turn = cos(Math.toRadians((y - framing.yaw).toDouble())).toFloat()
-            val score = seen + 0.24f * abs(turn) + 0.04f * turn - 0.003f * abs(p - 14f)
+            val score = seen + 0.24f * abs(turn) + 0.04f * turn - 0.003f * abs(p - Framing.PITCH)
             if (score > best) { best = score; view = floatArrayOf(y, p, 1f) }
         }
         close = muscles.keys.singleOrNull()?.let { body.best(it, toward(view[0], view[1]), sides).first }
-        view[2] = fit(view[0], view[1])
+        view[2] = fit(body, view[0], view[1])
         return view
     }
 
     /** Avvicina la camera: tutto il corpo com'è in questa posa, con lo spazio per i nomi attorno, oppure il primo piano di un punto. */
-    private fun fit(yaw: Float, pitch: Float): Float {
-        val half = tan(Math.toRadians(FOV / 2.0)).toFloat()
-        val free = (height - coveredTop - coveredBottom).coerceAtLeast(height / 3).toFloat() / height
+    private fun fit(body: Body, yaw: Float, pitch: Float): Float {
+        val half = Framing.HALF
+        val free = free()
         close?.let { goalCenter = it; return CLOSE / (half * free) / reach() }
         val back = toward(yaw, pitch)
         val side = floatArrayOf(back[2], 0f, -back[0]).unit()
@@ -340,7 +408,7 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
         return floatArrayOf((sin(y) * cos(p)).toFloat(), sin(p).toFloat(), (cos(y) * cos(p)).toFloat())
     }
 
-    private fun mark(still: Boolean) {
+    private fun mark(body: Body, still: Boolean) {
         if (marked.isEmpty()) { if (settled != 0) settled = 0; return }
         marks = marked.map { plates ->
             val (at, sight) = body.best(plates, toward(yaw, pitch), wanted!!.sides)
@@ -352,7 +420,7 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
     }
 
     /** Il corpo sullo schermo a grandi linee: le etichette gli stanno attorno. */
-    fun limbs(): List<Limb> = body.tubes().map { (a, b, r) ->
+    fun limbs(): List<Limb> = actor?.body?.tubes().orEmpty().map { (a, b, r) ->
         val (x0, y0, k0) = project(a)
         val (x1, y1, k1) = project(b)
         Limb(x0, y0, x1, y1, r * (k0 + k1) / 2)
@@ -366,7 +434,7 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
         val u = floatArrayOf(r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0])
         val v = floatArrayOf(p[0] - eye[0], p[1] - eye[1], p[2] - eye[2])
         fun dot(a: FloatArray) = a[0] * v[0] + a[1] * v[1] + a[2] * v[2]
-        val scale = height / 2f / (tan(Math.toRadians(FOV / 2.0)).toFloat() * dot(f).coerceAtLeast(0.05f))
+        val scale = height / 2f / (Framing.HALF * dot(f).coerceAtLeast(0.05f))
         return floatArrayOf(width / 2f + dot(r) * scale, height / 2f - dot(u) * scale - (coveredBottom - coveredTop) / 2f, scale)
     }
 
@@ -378,42 +446,56 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
         goalCenter = framing.center
         val half = Math.round(yaw / 180f) + 1
         goal = floatArrayOf(half * 180f, 4f, 1f)
+        wake()
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        shown = true
-        lastFrame = 0
-        time = 0f
+        attached = true
+        visible = windowVisibility == VISIBLE
+        time = opening()
         startView()
-        Choreographer.getInstance().postFrameCallback(this)
+        wake()
     }
 
     override fun onDetachedFromWindow() {
-        shown = false
-        Choreographer.getInstance().removeFrameCallback(this)
+        attached = false
+        rest()
         super.onDetachedFromWindow()
+    }
+
+    /** Fuori dall'app non si disegna niente: nessuno guarda, e il telefono scalderebbe lo stesso. */
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        visible = visibility == VISIBLE
+        if (visible) wake() else rest()
     }
 
     override fun doFrame(now: Long) {
         // Se la vista viene tolta durante questo stesso fotogramma, la rimozione arriva tardi: senza controllo il ciclo ripartirebbe da solo.
-        if (released || !shown) return
+        if (released || !running) return
         Choreographer.getInstance().postFrameCallback(this)
-        val delta = if (lastFrame == 0L) 0f else ((now - lastFrame) / 1e9f).coerceAtMost(0.1f)
-        lastFrame = now
+        val a = actor ?: return
         if (loading) {
             files.asyncUpdateLoad()
             engine.flush()
             if (files.asyncGetLoadProgress() < 1f) return
             loading = false
-            asset.releaseSourceData()
-            prepare()
+            a.asset.releaseSourceData()
+            prepare(a)
         }
         if (compiling > 0) return engine.flush()
         // Ogni comando mandato al motore senza poi disegnare resta in coda, e la coda piena fa cadere l'app.
         val target = swapChain
         if (wanted == null || target == null || !ui.isReadyToRender) return
-        val length = animator.getAnimationDuration(clip)
+        // Lo schermo può andare a 120 Hz, il robot no: sessanta fotogrammi quando lo si gira, trenta durante la sessione.
+        val calm = thrifty && !turning && spin == 0f && goal == null
+        if (now - lastDraw < (if (calm) SLOW_NS else FAST_NS) - SLACK_NS) return
+        lastDraw = now
+        val delta = if (lastFrame == 0L) 0f else ((now - lastFrame) / 1e9f).coerceAtMost(0.1f)
+        lastFrame = now
+        val body = a.body
+        val length = a.animator.getAnimationDuration(clip)
         val posed = hold && time == framing.pose
         if (hold) {
             // Verso la posa per la strada più corta, avanti o indietro, in mezzo secondo.
@@ -422,41 +504,45 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
         } else if (playing && wanted?.still != true) time = (time + delta * speed) % length
         wish?.let {
             // La vista si sceglie sulla posa d'arrivo, così camera e corpo si muovono insieme.
-            pose(if (hold) framing.pose else time)
+            pose(a, if (hold) framing.pose else time)
             body.refresh(it.keys.flatten().toSet())
-            goal = seek(it)
+            goal = seek(body, it)
             wish = null
         }
-        move(delta)
-        glow.step(delta)
-        pose(time)
+        val moved = move(delta)
+        val lit = a.glow.step(delta)
+        pose(a, time)
         if (marked.isNotEmpty()) body.refresh(marked.flatten().toSet())
         aim()
-        mark(posed || !hold)
+        mark(body, posed || !hold)
+        val animated = if (hold) !posed else playing && wanted?.still != true
+        if (animated || moved || lit || turning) pending = SETTLE
         if (renderer.beginFrame(target, now)) {
             renderer.render(view)
             renderer.endFrame()
-            drawn++
+            if (++drawn == TIDY) ambient.tidy()
+            // Niente si muove e lo schermo mostra già tutto: ci si ferma finché qualcosa non cambia.
+            if (ready && --pending <= 0) rest()
         } else engine.flush()
     }
 
-    private fun pose(at: Float) {
-        animator.applyAnimation(clip, at)
-        animator.updateBoneMatrices()
+    private fun pose(a: Actor, at: Float) {
+        a.animator.applyAnimation(clip, at)
+        a.animator.updateBoneMatrices()
     }
 
     /** Compila tutti i programmi grafici e solo dopo mette in scena il robot: farlo al primo fotogramma blocca la schermata. */
-    private fun prepare() {
-        val all = asset.instance.materialInstances.map { it.material }.distinctBy { it.nativeObject }
+    private fun prepare(a: Actor) {
+        val all = a.asset.instance.materialInstances.map { it.material }.distinctBy { it.nativeObject }
         compiling = all.size
-        val main = Handler(Looper.getMainLooper())
         for (m in all) m.compile(Material.CompilerPriorityQueue.HIGH, VARIANTS, main) {
-            if (--compiling == 0 && !released) scene.addEntities(asset.entities)
+            if (--compiling == 0 && !released) scene.addEntities(a.asset.entities)
         }
     }
 
-    /** Inerzia del dito e ritorno alla vista iniziale. */
-    private fun move(delta: Float) {
+    /** Inerzia del dito e ritorno alla vista iniziale. Vero se la camera si è mossa. */
+    private fun move(delta: Float): Boolean {
+        val before = floatArrayOf(yaw, pitch, zoom, center[0], center[1], center[2])
         goal?.let { (y, p, z) ->
             val k = 1 - exp(-7f * delta)
             // Per la strada più corta, anche dopo molti giri.
@@ -473,19 +559,15 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
             spin *= exp(-4f * delta)
             if (abs(spin) < 2f) spin = 0f
         }
+        val after = floatArrayOf(yaw, pitch, zoom, center[0], center[1], center[2])
+        return goal != null || spin != 0f || before.indices.any { abs(before[it] - after[it]) > 1e-4f }
     }
 
+    /** La parte di altezza che i comandi lasciano libera. */
+    private fun free() = if (height > 0) (height - coveredTop - coveredBottom).coerceAtLeast(height / 3).toFloat() / height else 1f
+
     /** La distanza che inquadra tutto il movimento dell'esercizio, senza ingrandimento. */
-    private fun reach(): Float {
-        val aspect = if (height > 0) width.toFloat() / height else 1f
-        val free = if (height > 0) (height - coveredTop - coveredBottom).coerceAtLeast(height / 3).toFloat() / height else 1f
-        val half = tan(Math.toRadians(FOV / 2.0)).toFloat()
-        // Distanza misurata sulla vista iniziale: inclinando la camera il corpo non si allontana.
-        val p0 = Math.toRadians(if (wanted?.still == true) 4.0 else 14.0)
-        // Chi si alza di solito non è anche disteso: della larghezza conta solo una parte.
-        val tall = framing.tall * cos(p0).toFloat() + framing.wide * sin(p0).toFloat() * 0.5f
-        return maxOf(framing.wide / (half * aspect), tall * 1.08f / (half * free)) + framing.wide * 0.4f
-    }
+    private fun reach(): Float = framing.reach(if (height > 0) width.toFloat() / height else 1f, free(), if (wanted?.still == true) 4f else Framing.PITCH)
 
     private fun aim() {
         // Metà della differenza fra i margini, in frazione dell'altezza intera.
@@ -505,6 +587,7 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val still = wanted?.still == true
+        wake()
         // Dentro un elenco che scorre il corpo si gira solo in orizzontale: in verticale scorre la pagina.
         if (!still) {
             parent?.requestDisallowInterceptTouchEvent(true)
@@ -531,6 +614,14 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
                 turning = false
                 performClick()
             }
+            MotionEvent.ACTION_POINTER_UP -> {
+                // Resta un dito solo, e può non essere il primo: si riparte da dove sta lui, altrimenti la vista fa un salto.
+                val left = if (event.actionIndex == 0) 1 else 0
+                velocity.clear()
+                lastX = event.getX(left)
+                lastY = event.getY(left)
+                return true
+            }
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> { velocity.clear(); if (event.actionMasked == MotionEvent.ACTION_CANCEL) turning = false }
         }
         velocity.addMovement(event)
@@ -546,13 +637,13 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
 
     fun release() {
         if (released) return
+        rest()
         released = true
-        Choreographer.getInstance().removeFrameCallback(this)
         ui.detach()
         velocity.recycle()
         files.asyncCancelLoad()
         files.destroy()
-        loader.destroyAsset(asset)
+        actor?.let { loader.destroyAsset(it.asset) }
         materials.destroyMaterials()
         materials.destroy()
         loader.destroy()
@@ -569,7 +660,14 @@ class Stage(context: Context) : TextureView(context), Choreographer.FrameCallbac
     }
 
     private companion object {
-        const val FOV = 32f
+        /** Fotogrammi disegnati dopo che tutto si è fermato: il primo può non arrivare allo schermo. */
+        const val SETTLE = 4
+        /** Dopo quanti fotogrammi la scheda grafica ha di sicuro finito di preparare la luce. */
+        const val TIDY = 60
+        const val FAST_NS = 16_666_667L
+        const val SLOW_NS = 33_333_333L
+        /** Lo schermo non batte mai esattamente al tempo giusto. */
+        const val SLACK_NS = 6_000_000L
         /** Mezza altezza del primo piano su un muscolo, in metri. */
         const val CLOSE = 0.40f
         const val VARIANTS = Variant.DIRECTIONAL_LIGHTING or Variant.SHADOW_RECEIVER or Variant.SKINNING

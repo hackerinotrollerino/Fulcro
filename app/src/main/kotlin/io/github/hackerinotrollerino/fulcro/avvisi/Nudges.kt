@@ -24,7 +24,7 @@ import io.github.hackerinotrollerino.fulcro.core.AppData
 import io.github.hackerinotrollerino.fulcro.core.Nudge
 import io.github.hackerinotrollerino.fulcro.core.NudgeKind
 import io.github.hackerinotrollerino.fulcro.core.Reminders
-import io.github.hackerinotrollerino.fulcro.dati.Store
+import io.github.hackerinotrollerino.fulcro.fulcro
 import io.github.hackerinotrollerino.fulcro.updates.Updater
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -37,12 +37,15 @@ object Nudges {
     /** Quanti minuti deve durare la sessione aperta dal tasto della notifica. */
     const val MINUTES = "minuti"
     internal const val KIND = "tipo"
+    internal const val LATE = "rimandato"
+    /** La porta da cui si entra con i minuti già scelti: non è esportata, così solo Fulcro può far partire una sessione. */
+    const val ENTRANCE = "io.github.hackerinotrollerino.fulcro.Inizia"
     internal const val FIRE = "fulcro.AVVISA"
     internal const val LATER = "fulcro.PIU_TARDI"
     private const val ID = 7
+    private const val ID_RECAP = 8
     private const val HOUR = 3_600_000L
     private const val TAG = "Fulcro"
-    private val awake = LocalTime.of(6, 30)..LocalTime.of(22, 30)
 
     fun allowed(context: Context) = NotificationManagerCompat.from(context).areNotificationsEnabled()
 
@@ -61,14 +64,15 @@ object Nudges {
         ring(context.getSystemService(AlarmManager::class.java), System.currentTimeMillis() + HOUR, alarm(context, NudgeKind.PROMEMORIA, 1))
     }
 
-    fun clear(context: Context) = NotificationManagerCompat.from(context).cancel(ID)
+    fun clear(context: Context) = NotificationManagerCompat.from(context).run { cancel(ID); cancel(ID_RECAP) }
 
+    /** [code] 1: la sveglia di "Fra un'ora". */
     private fun alarm(context: Context, kind: NudgeKind, code: Int) = PendingIntent.getBroadcast(
-        context, code, Intent(context, NudgeReceiver::class.java).setAction(FIRE).putExtra(KIND, kind.name), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        context, code, Intent(context, NudgeReceiver::class.java).setAction(FIRE).putExtra(KIND, kind.name).putExtra(LATE, code == 1), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
-    /** Avvisa, se c'è un motivo: non mentre l'app è aperta e non di notte. */
-    internal fun fire(context: Context, d: AppData, kind: NudgeKind) {
-        if (Updater.visible || Updater.busy || LocalTime.now() !in awake) return
+    /** Avvisa, se c'è un motivo: non mentre l'app è aperta, e di notte solo se l'ora l'ha scelta l'utente. */
+    internal fun fire(context: Context, d: AppData, kind: NudgeKind, later: Boolean) {
+        if (Updater.visible || Updater.busy || Reminders.muted(d, kind, LocalTime.now(), later)) return
         Reminders.message(d, LocalDate.now(), kind)?.let { show(context, it) }
     }
 
@@ -81,7 +85,7 @@ object Nudges {
         manager.createNotificationChannel(NotificationChannelCompat.Builder(channel, if (recap) NotificationManagerCompat.IMPORTANCE_LOW else NotificationManagerCompat.IMPORTANCE_DEFAULT)
             .setName(if (recap) "Riepilogo della settimana" else "Promemoria per allenarti").build())
         fun open(minutes: Int) = PendingIntent.getActivity(context, if (minutes > 0) 1 else 0,
-            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP).putExtra(MINUTES, minutes),
+            Intent().setClassName(context, if (minutes > 0) ENTRANCE else MainActivity::class.java.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP).putExtra(MINUTES, minutes),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val b = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_avviso).setColor(context.getColor(android.R.color.system_accent1_600)).setLargeIcon(badge(context, n.value))
@@ -92,7 +96,7 @@ object Nudges {
             if (n.kind == NudgeKind.PROMEMORIA) b.addAction(0, "Fra un'ora",
                 PendingIntent.getBroadcast(context, 2, Intent(context, NudgeReceiver::class.java).setAction(LATER), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
         }
-        manager.notify(ID, b.build())
+        manager.notify(if (recap) ID_RECAP else ID, b.build())
         Log.i(TAG, "Avviso ${n.kind}")
     }
 
@@ -129,9 +133,9 @@ class NudgeReceiver : BroadcastReceiver() {
         val pending = goAsync()
         thread {
             try {
-                val d = Store(app).load()
+                val d = app.fulcro.diary.data
                 when (intent.action) {
-                    Nudges.FIRE -> Nudges.fire(app, d, runCatching { NudgeKind.valueOf(intent.getStringExtra(Nudges.KIND)!!) }.getOrDefault(NudgeKind.PROMEMORIA))
+                    Nudges.FIRE -> Nudges.fire(app, d, runCatching { NudgeKind.valueOf(intent.getStringExtra(Nudges.KIND)!!) }.getOrDefault(NudgeKind.PROMEMORIA), intent.getBooleanExtra(Nudges.LATE, false))
                     Nudges.LATER -> Nudges.later(app)
                 }
                 Nudges.schedule(app, d)

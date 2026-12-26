@@ -47,13 +47,17 @@ class Glow(context: Context, materials: Array<MaterialInstance>) {
         }
     }
 
-    fun step(seconds: Float) {
+    /** Un passo della dissolvenza. Vero finché non è finita. */
+    fun step(seconds: Float): Boolean {
         val k = 1 - exp(-6f * seconds)
+        var busy = false
         for (p in pieces.values) {
             if (p.now.indices.all { abs(p.now[it] - p.goal[it]) < 0.002f }) continue
             for (i in p.now.indices) p.now[i] += (p.goal[i] - p.now[i]) * k
             paint(p)
+            busy = true
         }
+        return busy
     }
 
     private fun paint(p: Piece) = with(p.skin) {

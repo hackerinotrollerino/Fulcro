@@ -2,7 +2,13 @@
 
 package io.github.hackerinotrollerino.fulcro.ui
 
-import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,20 +18,19 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MediumExtendedFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.animateFloatingActionButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -38,9 +43,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.health.connect.client.PermissionController
 import io.github.hackerinotrollerino.fulcro.AppModel
+import io.github.hackerinotrollerino.fulcro.BuildConfig
 import io.github.hackerinotrollerino.fulcro.core.AppData
 import io.github.hackerinotrollerino.fulcro.core.Dose
 import io.github.hackerinotrollerino.fulcro.core.Exercise
@@ -60,6 +67,7 @@ private val dayFormat = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ITALIA
 private val feelings = listOf("Molto stanco", "Stanco", "Normale", "Bene", "Ottimo")
 private val durations = listOf(10, 15, 25, 35, 45)
 private const val SALUTE = "salute"
+private const val COPERTINA = "copertina"
 private const val AVVISI = "avvisi"
 
 @Composable
@@ -69,15 +77,21 @@ fun TodayScreen(model: AppModel, padding: PaddingValues, onOpen: (Exercise) -> U
     val plan = remember(d, today) { d.plan(today) }
     val done = d.sessions.any { it.date == today && it.counts }
     val list = rememberLazyListState()
-    // Il tasto grande sta nella copertina; quando esce dallo schermo ne resta uno flottante.
-    val coverGone by remember { derivedStateOf { list.firstVisibleItemIndex > 1 } }
+    // Il tasto grande sta nella copertina; quando esce dallo schermo ne resta uno in basso, che non copre le serie.
+    val coverGone by remember { derivedStateOf { list.firstVisibleItemIndex > 0 && list.layoutInfo.visibleItemsInfo.none { it.key == COPERTINA } } }
+    var swapping by remember { mutableStateOf<PlannedExercise?>(null) }
     Box(Modifier.fillMaxSize()) {
         Page("Oggi", padding, today.format(dayFormat).replaceFirstChar(Char::uppercase), list, bottom = 112.dp) {
             item("settimana") { HealthCard(d, today, onHealth) }
+            if (model.saveFailed) item("salvataggio") { Trouble("Non riesco a salvare", "Forse lo spazio sul telefono è finito. Finché non riesce, chiudendo l'app perdi le ultime modifiche.", "Riprova", model::retrySave) }
+            model.broken.lastOrNull()?.takeIf { it.name !in d.hidden }?.let { file ->
+                item("illeggibile") { Trouble("Alcuni dati non si leggevano", "Quello che si leggeva è al suo posto. Il file di prima è da parte: lo trovi nel Profilo, in \"I tuoi dati\".", "Ho capito") { model.hide(file.name) } }
+            }
             when (plan) {
                 is Plan.Blocked -> item("pausa") { Blocked(plan, model::clearSymptoms) }
                 is Plan.Session -> {
-                    item("copertina") { Cover(d, today, plan, done) { model.start(plan) } }
+                    item(COPERTINA) { Cover(d, today, plan, done) { model.start(plan) } }
+                    model.news?.let { text -> item("novita") { News(text, model::readNews) } }
                     if (d.testDate == null) item("test") { Invite("Prima volta? Fai il test", "8 prove, circa 10 minuti: decide da che livello parti.", "Inizia il test", onTest) }
                     else if (d.reminders.on && !model.nudged && AVVISI !in d.hidden) item("avvisi") { Invite("Ti ricordo io quando allenarti?", "Un avviso al giorno all'ora giusta, e mai se ti sei già allenato.", "Sì, avvisami", askToNotify(model)) { model.hide(AVVISI) } }
                     else if (model.healthAvailable && model.healthGranted.isEmpty() && SALUTE !in d.hidden) item("salute") { ConnectHealth(model) }
@@ -91,24 +105,60 @@ fun TodayScreen(model: AppModel, padding: PaddingValues, onOpen: (Exercise) -> U
                                 val feeling = d.feelings[today]
                                 Asked("Come ti senti?", feeling?.let { feelings[it - 1] })
                                 Choice((1..5).toList(), feeling, { feelings[it - 1] }, { v -> model.update { it.copy(feelings = it.feelings + (today to v)) } }) { Face(it) }
+                                Ends("Molto stanco", "Ottimo")
                             }
                         }
                     }
                     for ((block, items) in plan.items.groupBy { it.block }) item(block.name) {
-                        Group(block.label, Modifier.animateItem()) { items.forEach { p -> planned(p) { onOpen(p.exercise) } } }
+                        Group(block.label, Modifier.animateItem()) { items.forEach { p -> planned(p, { swapping = p }) { onOpen(p.exercise) } } }
                     }
                 }
             }
         }
-        if (plan is Plan.Session) MediumExtendedFloatingActionButton(
-            { model.start(plan) }, Modifier.align(Alignment.BottomEnd).padding(end = Margine, bottom = padding.calculateBottomPadding() + Margine)
-                .animateFloatingActionButton(coverGone, Alignment.BottomEnd),
-            containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
-        ) {
-            Icon(Segni.Avvia, null, Modifier.size(28.dp))
-            Text("Inizia", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.titleLargeEmphasized)
+        AnimatedVisibility(coverGone && plan is Plan.Session, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
+            Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(start = Margine, end = Margine, top = 12.dp, bottom = padding.calculateBottomPadding() + 8.dp)) {
+                BigButton("Inizia", Modifier.fillMaxWidth(), Segni.Avvia) { if (plan is Plan.Session) model.start(plan) }
+            }
         }
     }
+    val item = swapping
+    if (item != null && plan is Plan.Session) SwapSheet(model, plan, item) { swapping = null }
+}
+
+/** Con cosa cambiare un esercizio di oggi, oppure non vederlo più. */
+@Composable
+private fun SwapSheet(model: AppModel, plan: Plan.Session, item: PlannedExercise, onClose: () -> Unit) {
+    val others = remember(item) { model.data.alternatives(plan, item, model.today) }
+    Sheet("Al posto di ${item.exercise.name}", if (others.isEmpty()) "Con quello che hai in casa non c'è altro per quest'area." else "Vale solo per la sessione di oggi.", onClose) {
+        if (others.isNotEmpty()) Group {
+            for (e in others) custom({ Thumbnail(e, Modifier.size(64.dp).clip(RoundedCornerShape(16.dp))) }, if (e.id == item.instead) "Quello che c'era prima" else e.effort.label, {
+                model.update { it.swap(model.today, item, e) }
+                onClose()
+            }, null) { Text(e.name, style = MaterialTheme.typography.titleMedium) }
+        }
+        Group {
+            row("Non propormelo più", "Lo ritrovi nel Profilo, se cambi idea.", Segni.Vietato, Tint.ALERT, {
+                model.update { it.copy(avoided = it.avoided + item.exercise.id) }
+                onClose()
+            }, trailing = {})
+        }
+    }
+}
+
+/** Qualcosa che non ha funzionato e che l'utente deve sapere. */
+@Composable
+private fun Trouble(title: String, why: String, go: String, onGo: () -> Unit) = Panel(color = MaterialTheme.colorScheme.errorContainer) {
+    Text(title, style = MaterialTheme.typography.titleLargeEmphasized)
+    Text(why, style = MaterialTheme.typography.bodyLarge)
+    BigButton(go, height = ButtonDefaults.MinHeight, colors = ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError), onClick = onGo)
+}
+
+/** Cosa è cambiato con l'ultimo aggiornamento: l'app si aggiorna da sola, ma lo dice. */
+@Composable
+private fun News(text: String, onRead: () -> Unit) = Panel(color = MaterialTheme.colorScheme.tertiaryContainer) {
+    Text("Novità della ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleLargeEmphasized)
+    Text(text, style = MaterialTheme.typography.bodyLarge)
+    BigButton("Ho visto", height = ButtonDefaults.MinHeight, onClick = onRead)
 }
 
 /** Cosa si allena oggi e quanto dura. */
@@ -148,17 +198,20 @@ private fun Invite(title: String, why: String, go: String, onGo: () -> Unit, onD
 @Composable
 private fun ConnectHealth(model: AppModel) {
     val scope = rememberCoroutineScope()
-    val ask = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { scope.launch { model.syncHealth() } }
-    Invite("Collega sonno e battito a riposo", "Così la sessione tiene conto di come hai recuperato.", "Collega", { ask.launch(Health.PERMISSIONS) }) { model.hide(SALUTE) }
+    val ask = rememberAsk(PermissionController.createRequestPermissionResultContract()) { scope.launch { model.syncHealth() } }
+    Invite("Collega sonno e battito a riposo", "Così la sessione tiene conto di come hai recuperato.", "Collega", { ask(Health.PERMISSIONS) }) { model.hide(SALUTE) }
 }
 
-private fun GroupScope.planned(p: PlannedExercise, onClick: () -> Unit) {
+private fun GroupScope.planned(p: PlannedExercise, onSwap: () -> Unit, onClick: () -> Unit) {
     val dose = p.exercise.dose
     custom({ Thumbnail(p.exercise, Modifier.size(64.dp).clip(RoundedCornerShape(16.dp))) }, p.reason, onClick, {
         Column(horizontalAlignment = Alignment.End) {
             Text(if (p.sets == 1 && dose is Dose.Reps) "${p.target} volte" else (if (p.sets > 1) "${p.sets} × " else "") + dose.label(p.target).removeSuffix(" per lato"),
                 style = MaterialTheme.typography.titleMediumEmphasized, color = MaterialTheme.colorScheme.onSurface)
             if (dose.perSide) Text("per lato", style = MaterialTheme.typography.labelMedium)
+            Box(Modifier.clip(CircleShape).clickable(onClickLabel = "Cambia ${p.exercise.name}", role = Role.Button, onClick = onSwap).heightIn(min = 40.dp).padding(start = 12.dp), Alignment.CenterEnd) {
+                Text("Cambia", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            }
         }
     }) { Text(p.exercise.name, style = MaterialTheme.typography.titleMedium) }
 }

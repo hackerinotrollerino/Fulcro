@@ -10,7 +10,16 @@ object Coach {
         Phase.SERIE -> if (r.item.exercise.dose is Dose.Seconds) "Mettiti in posizione." else "Via!"
         Phase.RECUPERO -> if (r.state.set == 1) "Recupero. Poi ${what(r)}." else "Recupero."
         Phase.FERMO -> "Fermati e siediti. Respira lento."
-        Phase.FINE -> "Sessione finita. Ottimo lavoro."
+        // A chi si è fermato perché stava male non si fanno i complimenti.
+        Phase.FINE -> if (r.records.lastOrNull()?.stopped == true) "Sessione finita." else "Sessione finita. Ottimo lavoro."
+    }
+
+    /** Il conteggio delle ripetizioni: ogni cinque, a metà quando ci sono due lati, e l'ultima. [rep]: quante ne sono passate. */
+    fun count(r: SessionRunner, rep: Int): String? = when {
+        rep == r.total -> "Finite."
+        rep == r.total - 1 -> "Ultima."
+        r.item.exercise.dose.perSide -> if (rep == r.state.target) "Metà." else null
+        else -> "$rep".takeIf { rep > 0 && rep % 5 == 0 }
     }
 
     /** Nelle serie a tempo, quando inizia un nuovo momento. */

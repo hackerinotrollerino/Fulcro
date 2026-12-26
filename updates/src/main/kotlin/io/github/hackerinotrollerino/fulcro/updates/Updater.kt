@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
 import android.util.Log
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -30,6 +31,8 @@ sealed interface UpdateState {
     data object Unknown : UpdateState
     data object Checking : UpdateState
     data object Latest : UpdateState
+    /** C'è, ma la rete si paga a consumo: aspetta il Wi-Fi o un tocco. */
+    data class Available(val name: String) : UpdateState
     data class Downloading(val name: String) : UpdateState
     data class Ready(val name: String) : UpdateState
     data class Installing(val name: String) : UpdateState
@@ -51,18 +54,25 @@ object Updater {
 
     /** Vero durante una sessione. */
     @Volatile var busy = false
+    /** Vero mentre si sceglie un file o si concede un permesso: l'app non è visibile, ma l'utente sta per tornarci. */
+    @Volatile var waiting = false
     /** Vero quando una schermata dell'app è visibile. */
     @Volatile var visible = false
     private var ready: File? = null
 
+    /** L'APK dell'orologio pesa poco e la sua rete passa quasi sempre dal telefono: lì non si aspetta il Wi-Fi. */
+    private fun watch(context: Context) = context.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)
+
     fun schedule(context: Context) {
+        val network = if (watch(context)) NetworkType.CONNECTED else NetworkType.UNMETERED
         val work = PeriodicWorkRequestBuilder<UpdateWorker>(6, TimeUnit.HOURS)
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
-        WorkManager.getInstance(context).enqueueUniquePeriodicWork("aggiornamenti", ExistingPeriodicWorkPolicy.KEEP, work)
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(network).build()).build()
+        // UPDATE e non KEEP: chi aveva già l'app si tiene altrimenti la regola vecchia.
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork("aggiornamenti", ExistingPeriodicWorkPolicy.UPDATE, work)
     }
 
-    /** Controlla e, se c'è una versione nuova, la scarica e la verifica. */
-    suspend fun prepare(context: Context) = lock.withLock {
+    /** Controlla e, se c'è una versione nuova, la scarica e la verifica. Con una rete a consumo scarica solo se [now]. */
+    suspend fun prepare(context: Context, now: Boolean = false) = lock.withLock {
         if (current.value is UpdateState.Installing) return@withLock
         withContext(Dispatchers.IO) {
             runCatching {
@@ -70,7 +80,7 @@ object Updater {
                 val mine = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
                 val release = Release.parse(open(BASE + "versione.json") { it.inputStream.bufferedReader().readText() })
                     ?: throw IOException("versione.json non leggibile")
-                val apk = if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)) release.watch else release.phone
+                val apk = if (watch(context)) release.watch else release.phone
                 if (apk == null || release.code <= mine.longVersionCode) {
                     context.cacheDir.listFiles { f -> f.name.endsWith(".apk") }?.forEach(File::delete)
                     ready = null
@@ -79,6 +89,10 @@ object Updater {
                 }
                 val file = File(context.cacheDir, "fulcro-${release.code}.apk")
                 if (!file.exists() || Release.sha256(file) != apk.sha256) {
+                    if (!now && !watch(context) && context.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered) {
+                        current.value = UpdateState.Available(release.name)
+                        return@runCatching
+                    }
                     current.value = UpdateState.Downloading(release.name)
                     val partial = File(context.cacheDir, "scarico.tmp")
                     open(BASE + apk.file) { c -> c.inputStream.use { i -> partial.outputStream().use { o -> i.copyTo(o, 1 shl 16) } } }
@@ -101,7 +115,7 @@ object Updater {
 
     /** Installa se è pronto un aggiornamento e l'app non serve in questo momento. */
     suspend fun installIfIdle(context: Context) {
-        if (!busy && !visible) install(context)
+        if (!busy && !visible && !waiting) install(context)
     }
 
     suspend fun install(context: Context) = lock.withLock {

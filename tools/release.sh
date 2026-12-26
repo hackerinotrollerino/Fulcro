@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Pubblica una versione: le app installate la trovano da sole. Uso: tools/release.sh 0.2.0 "Cosa cambia"
+# Le note vanno scritte per chi usa l'app: le legge nella schermata Oggi.
 # Serve keystore.properties nella radice (mai in git) e gh collegato all'account.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -13,7 +14,9 @@ if [ -n "$last" ]; then
   code=$((code + 1))
 fi
 sed -i "s/^fulcro.codice=.*/fulcro.codice=$code/; s/^fulcro.versione=.*/fulcro.versione=$name/" gradle.properties
-./gradlew :core:test :app:assembleRelease :wear:assembleRelease --console=plain -q
+# Le stesse note che si leggono su GitHub compaiono nell'app dopo l'aggiornamento.
+printf '%s\n' "$notes" > app/src/main/assets/novita.txt
+./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :wear:lintDebug :updates:lintDebug :app:assembleRelease :wear:assembleRelease --console=plain -q
 out=build/release; rm -rf "$out"; mkdir -p "$out"
 cp app/build/outputs/apk/release/app-release.apk "$out/fulcro-telefono.apk"
 cp wear/build/outputs/apk/release/wear-release.apk "$out/fulcro-orologio.apk"

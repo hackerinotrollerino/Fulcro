@@ -1,5 +1,8 @@
 package io.github.hackerinotrollerino.fulcro.core
 
+/** Quello che è stato fatto, senza contare quello che va oltre il richiesto. */
+val SetRecord.counted get() = minOf(done, target)
+
 /** Com'è una sessione, in una parola. */
 enum class Load(val label: String) { LEGGERA("Leggera"), MEDIA("Media"), DURA("Dura") }
 
@@ -39,7 +42,7 @@ value class Work(val points: Double) {
         fun of(sets: List<SetRecord>, felt: Boolean = true) = Work(sets.sumOf { s ->
             val e = Catalog.find(s.exerciseId) ?: return@sumOf 0.0
             val extra = s.rpe?.takeIf { felt && !s.overLimit }?.let { it.toDouble().coerceAtMost(TOP_RPE) - e.effort.rpe } ?: 0.0
-            points(e, minOf(s.done, s.target)) * (1 + extra.coerceAtLeast(0.0) * FELT)
+            points(e, s.counted) * (1 + extra.coerceAtLeast(0.0) * FELT)
         })
     }
 }

@@ -41,9 +41,94 @@ class EngineTest {
     @Test fun `chi e forte parte dalle varianti vere`() {
         val ids = session(45, test = strong).items.map { it.exercise.id }
         assertTrue("$ids", "piegamenti" in ids || "piegamenti_stretti" in ids)
-        assertTrue("$ids", "squat" !in ids && "alzata_sedia" !in ids && "piegamenti_muro" !in ids)
+        assertTrue("$ids", Catalog.all.none { it.stepping && it.id in ids && it.id != "marcia" })
         val weak = session(45, test = Area.entries.associateWith { 15 }).items.map { it.exercise.id }
         assertTrue("$weak", "piegamenti_muro" in weak && "piegamenti" !in weak)
+    }
+
+    @Test fun `gli esercizi classici tornano a ogni livello`() {
+        for (level in listOf(50, 90)) for (drive in listOf(Drive.NORMALE, Drive.INTENSO)) {
+            var d = AppData(limits = Limits(drive), test = Area.entries.associateWith { level })
+            val seen = mutableMapOf<String, Int>()
+            for (i in 0L until 60L) {
+                val day = today.plusDays(i * 2)
+                val plan = d.plan(day) as Plan.Session
+                plan.items.forEach { seen.merge(it.exercise.id, 1, Int::plus) }
+                // Nei giorni in cui i muscoli recuperano le varianti leggere vanno bene per tutti.
+                if (level == 90 && plan.policy.strength) assertTrue("$drive: ${plan.items.map { it.exercise.id }}", plan.items.none { it.exercise.stepping && it.exercise.id != "marcia" })
+                d = d.copy(history = d.history + plan.items.flatMap { p -> List(p.sets) { SetRecord(p.exercise.id, day, p.target, p.target, 13) } })
+            }
+            for (id in listOf("piegamenti", "plank", "crunch", "squat", "jumping_jack")) assertTrue("$level $drive $id: $seen", (seen[id] ?: 0) >= 4)
+            assertTrue("il respiro torna ogni tanto: $seen", (seen["respirazione"] ?: 0) >= 10)
+        }
+    }
+
+    @Test fun `propone solo cose che si possono fare con quello che c'è in casa`() {
+        val sets = Gear.entries.map { setOf(it) } + listOf(emptySet(), setOf(Gear.SEDIA, Gear.TAVOLO), setOf(Gear.TAPPETINO, Gear.SEDIA))
+        for (gear in sets) for (minutes in listOf(10, 25, 45)) for (feeling in listOf(null, 1)) {
+            val s = AppData(gear = gear, minutes = minutes, feelings = feeling?.let { mapOf(today to it) } ?: emptyMap()).plan(today) as Plan.Session
+            assertTrue("$gear: ${s.items.map { it.exercise.id }}", s.items.all { gear.containsAll(it.exercise.gear) })
+            assertEquals(Block.RISCALDAMENTO, s.items.first().block); assertEquals("$gear", Block.DEFATICAMENTO, s.items.last().block)
+            assertEquals(s.items.size, s.items.distinctBy { it.exercise.id }.size)
+        }
+    }
+
+    @Test fun `anche le prime sessioni riempiono il tempo chiesto`() {
+        for (m in listOf(15, 25, 35)) assertTrue("$m: ${session(m).seconds / 60.0}", session(m).seconds >= m * 60 - 150)
+    }
+
+    @Test fun `un voto dimenticato non blocca i progressi`() {
+        val e = Catalog.get("squat"); val p = Safety.policy(Limits(), ready)
+        fun next(vararg rpe: Int?) = Planner.nextTarget(e, rpe.map { SetRecord("squat", today.minusDays(2), 12, 12, it) }, p)
+        assertEquals(15, next(9, 9, 9)); assertEquals(15, next(9, null, 9)); assertEquals(15, next(9, null))
+        assertEquals("un voto su tre non basta", 12, next(9, null, null)); assertEquals(12, next(null, null))
+        assertEquals("conta sempre il più duro", 13, next(9, 13, null))
+        fun day(ago: Long, vararg rpe: Int?) = rpe.map { SetRecord("squat", today.minusDays(ago), 20, 20, it) }
+        assertTrue(Planner.mastered("squat", day(5, 11, 11, null) + day(2, 11, null))); assertFalse(Planner.mastered("squat", day(5, 11, null, null) + day(2, 11, 11)))
+    }
+
+    @Test fun `un esercizio si può cambiare con uno della stessa area`() {
+        val d = AppData(minutes = 30, test = strong)
+        val plan = d.plan(today) as Plan.Session
+        for (item in plan.items) {
+            val others = d.alternatives(plan, item, today)
+            assertTrue(item.exercise.id, others.size in 1..3 && others.none { o -> plan.items.any { it.exercise.id == o.id } })
+            if (item.block == Block.PRINCIPALE || item.block == Block.POSTURA) assertTrue(others.all { it.area == item.exercise.area || it.primary.any { m -> m in item.exercise.primary } })
+            val new = d.swap(today, item, others.first()).plan(today) as Plan.Session
+            assertEquals(plan.items.map { if (it === item) others.first().id else it.exercise.id }, new.items.map { it.exercise.id })
+            assertTrue(new.seconds <= plan.seconds + 90)
+            val put = new.items.single { it.exercise.id == others.first().id }
+            assertEquals(item.exercise.id, put.instead)
+            assertEquals("tornare indietro è la prima scelta", item.exercise.id, d.swap(today, item, others.first()).alternatives(new, put, today).first().id)
+            assertEquals(d, d.swap(today, item, others.first()).swap(today, put, item.exercise).copy(swaps = null))
+        }
+        val item = plan.items.first { it.block == Block.PRINCIPALE }
+        val moved = d.swap(today, item, d.alternatives(plan, item, today).first())
+        assertEquals("vale solo per oggi", (d.plan(today.plusDays(1)) as Plan.Session).items, (moved.plan(today.plusDays(1)) as Plan.Session).items)
+    }
+
+    @Test fun `quello che non vuoi non torna più`() {
+        val d = AppData(minutes = 45, avoided = setOf("squat", "marcia", "apertura_petto", "gatto_mucca"))
+        for (i in 0L..20L) assertTrue((d.plan(today.plusDays(i)) as Plan.Session).items.none { it.exercise.id in d.avoided })
+        val none = AppData(avoided = Catalog.all.map { it.id }.toSet()).plan(today) as Plan.Session
+        assertTrue("una sessione vuota non si può avviare", none.items.isNotEmpty())
+    }
+
+    @Test fun `un esercizio da solo, mai oltre lo sforzo di oggi`() {
+        val d = AppData()
+        val s = d.single(Catalog.get("squat"), today) as Plan.Session
+        assertEquals(listOf("marcia", "squat"), s.items.map { it.exercise.id }); assertEquals(Block.PRINCIPALE, s.items.last().block)
+        assertEquals(listOf("ponte"), (d.single(Catalog.get("ponte"), today) as Plan.Session).items.map { it.exercise.id })
+        assertNull("i salti solo con Intenso", d.single(Catalog.get("burpee"), today))
+        assertNull("non nei giorni di recupero", d.copy(feelings = mapOf(today to 1)).single(Catalog.get("squat"), today))
+        assertTrue(d.copy(symptoms = listOf(SymptomRecord(today, Symptom.CAPOGIRO))).single(Catalog.get("ponte"), today) is Plan.Blocked)
+    }
+
+    @Test fun `media di sette giorni`() {
+        val days = (0L..9L).map { today.plusDays(it) to it.toDouble() }
+        val soft = Analysis.rolling(days)
+        assertEquals(10, soft.size); assertEquals(0.0, soft.first().second, 0.001); assertEquals(6.0, soft.last().second, 0.001)
+        assertEquals("i giorni senza misura non contano", 5.0, Analysis.rolling(listOf(today to 9.0, today.plusDays(8) to 5.0)).last().second, 0.001)
     }
 
     @Test fun `salti e burpee solo con intenso`() {

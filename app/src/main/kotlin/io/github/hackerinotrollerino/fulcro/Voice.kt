@@ -16,6 +16,8 @@ class Voice(context: Context) {
     private val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(attributes).build()
     private val tone = runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 70) }.getOrNull()
+    /** Più discreto dei segnali: scandisce le ripetizioni sotto la musica. */
+    private val soft = runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 40) }.getOrNull()
     private var ready = false
     private var closed = false
     /** Frase arrivata prima che la voce fosse pronta: la partenza non va persa. */
@@ -51,6 +53,9 @@ class Voice(context: Context) {
     /** Ultimi tre secondi di un conto alla rovescia. */
     fun beep() { tone?.startTone(ToneGenerator.TONE_PROP_BEEP, 110) }
 
+    /** Il ritmo delle ripetizioni. */
+    fun tick() { soft?.startTone(ToneGenerator.TONE_PROP_BEEP, 40) }
+
     fun quiet() {
         waiting = null
         speech.stop()
@@ -62,6 +67,7 @@ class Voice(context: Context) {
         quiet()
         speech.shutdown()
         tone?.release()
+        soft?.release()
     }
 
     private fun release() { manager.abandonAudioFocusRequest(focus) }

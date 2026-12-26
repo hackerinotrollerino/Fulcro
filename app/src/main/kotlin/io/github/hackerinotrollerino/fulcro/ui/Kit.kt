@@ -5,6 +5,9 @@ package io.github.hackerinotrollerino.fulcro.ui
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -93,6 +96,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.hackerinotrollerino.fulcro.updates.Updater
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.temporal.TemporalAdjusters
@@ -139,7 +143,7 @@ fun Heading(text: String, modifier: Modifier = Modifier) = Text(text, modifier.s
 /** Testo di spiegazione. */
 @Composable
 fun Note(text: String, modifier: Modifier = Modifier, align: TextAlign? = null) =
-    Text(text, modifier, style = MaterialTheme.typography.bodyMedium, color = LocalContentColor.current.copy(alpha = 0.76f), textAlign = align)
+    Text(text, modifier, style = MaterialTheme.typography.bodyMedium, color = LocalContentColor.current.copy(alpha = 0.86f), textAlign = align)
 
 fun n(count: Int, one: String, many: String) = "$count ${if (count == 1) one else many}"
 
@@ -244,7 +248,7 @@ fun Tag(text: String, icon: ImageVector? = null, color: Color = MaterialTheme.co
 
 /** Scelta unica fra tasti connessi: quello scelto diventa una pillola. */
 @Composable
-fun <T> Choice(options: List<T>, selected: T?, label: (T) -> String, onPick: (T) -> Unit, modifier: Modifier = Modifier, content: @Composable (T) -> Unit = { Text(label(it), maxLines = 1) }) =
+fun <T> Choice(options: List<T>, selected: T?, label: (T) -> String, onPick: (T) -> Unit, modifier: Modifier = Modifier, content: @Composable (T) -> Unit = { Fitted(label(it), MaterialTheme.typography.labelLarge) }) =
     Row(modifier.fillMaxWidth().selectableGroup(), Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
         options.forEachIndexed { i, option ->
             ToggleButton(option == selected, { onPick(option) }, Modifier.weight(1f).height(56.dp).semantics { role = Role.RadioButton; contentDescription = label(option) },
@@ -263,11 +267,30 @@ private val facce by lazy(LazyThreadSafetyMode.NONE) { listOf(Segni.Faccia1, Seg
 @Composable
 fun Face(value: Int) = Icon(facce[value - 1], null, Modifier.size(28.dp))
 
+/** Cosa vogliono dire i due estremi di una fila di facce: si va sempre da male a bene, da sinistra a destra. */
+@Composable
+fun Ends(low: String, high: String) = Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp).clearAndSetSemantics { }, Arrangement.SpaceBetween) {
+    for (text in listOf(low, high)) Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
 /** Domanda a sinistra, risposta scelta a destra. */
 @Composable
 fun Asked(question: String, answer: String?) = Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-    Text(question, style = MaterialTheme.typography.titleMedium)
+    Text(question, Modifier.weight(1f, fill = false).padding(end = 12.dp), style = MaterialTheme.typography.titleMedium)
     if (answer != null) Text(answer, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.End)
+}
+
+/**
+ * Apre una schermata di Android e aspetta la risposta. Intanto l'app non si aggiorna: chi sta scegliendo un file
+ * o concedendo un permesso la ritroverebbe chiusa.
+ */
+@Composable
+fun <I, O> rememberAsk(contract: ActivityResultContract<I, O>, onResult: (O) -> Unit): (I) -> Unit {
+    val launcher = rememberLauncherForActivityResult(contract) { Updater.waiting = false; onResult(it) }
+    return { input ->
+        Updater.waiting = true
+        runCatching { launcher.launch(input) }.onFailure { Updater.waiting = false; Log.w("Fulcro", "Schermata non disponibile", it) }
+    }
 }
 
 // ---- Numeri e settimana

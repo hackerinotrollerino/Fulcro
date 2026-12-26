@@ -72,6 +72,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-core:1.7.8")
     implementation("androidx.wear.compose:compose-material3:1.7.2")
     implementation("androidx.wear.compose:compose-foundation:1.7.2")
+    implementation("androidx.wear:wear:1.4.0")
     implementation("androidx.wear:wear-ongoing:1.1.1")
     implementation("androidx.health:health-services-client:1.1.0")
     implementation("androidx.concurrent:concurrent-futures-ktx:1.3.0")

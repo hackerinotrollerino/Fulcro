@@ -25,8 +25,12 @@ android {
         targetSdk = 36
         versionCode = providers.gradleProperty("fulcro.codice").get().toInt()
         versionName = providers.gradleProperty("fulcro.versione").get()
-        // Pixel (arm64) ed emulatore (x86_64): le altre architetture solo appesantirebbero l'APK.
-        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        // I Pixel sono arm64: le altre architetture solo appesantirebbero l'APK. L'emulatore del PC è x86_64, e si aggiunge
+        // nella versione di prova o con -Pfulcro.emulatore.
+        ndk {
+            abiFilters += "arm64-v8a"
+            if (providers.gradleProperty("fulcro.emulatore").isPresent) abiFilters += "x86_64"
+        }
     }
 
     signingConfigs {
@@ -39,6 +43,7 @@ android {
     }
 
     buildTypes {
+        debug { ndk { abiFilters += "x86_64" } }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -56,8 +61,8 @@ android {
         compose = true
         buildConfig = true
     }
-    androidResources { noCompress += "glb" }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+    testOptions { unitTests.isReturnDefaultValues = true }
     dependenciesInfo {
         includeInApk = false
         includeInBundle = false
@@ -81,6 +86,7 @@ dependencies {
     implementation("androidx.compose.material3:material3:1.5.0")
     implementation("androidx.core:core-ktx:1.19.1")
     implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.work:work-runtime:2.12.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("com.google.android.filament:filament-android:1.82.0")

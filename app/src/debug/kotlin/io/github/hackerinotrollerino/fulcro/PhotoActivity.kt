@@ -1,5 +1,6 @@
 package io.github.hackerinotrollerino.fulcro
 
+import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.util.Log
@@ -27,6 +28,9 @@ class PhotoActivity : ComponentActivity() {
         val only = intent.getStringExtra("solo")?.split(",")
         // Sfondo trasparente e palco neutro: le miniature stanno bene con ogni tema.
         stage.dress(Paint(0xFFC4C7CF.toInt(), 0xFFDDDFE6.toInt(), 0xFF6F86A6.toInt(), 0xFF76546F.toInt()))
+        // createScaledBitmap vorrebbe un altro thread, ma qui non c'è nessuna schermata da tenere fluida.
+        @SuppressLint("ThreadConstraint")
+        fun small() = Bitmap.createScaledBitmap(checkNotNull(stage.getBitmap(SIDE, SIDE)), SIDE / 2, SIDE / 2, true)
         lifecycleScope.launch {
             for (e in Catalog.all) {
                 if (only != null && e.id !in only) continue
@@ -37,8 +41,7 @@ class PhotoActivity : ComponentActivity() {
                 stage.strike()
                 delay(350)
                 // Disegnata al doppio e ridotta: bordi più puliti.
-                val small = Bitmap.createScaledBitmap(checkNotNull(stage.getBitmap(SIDE, SIDE)), SIDE / 2, SIDE / 2, true)
-                File(folder, "${e.id}.webp").outputStream().use { small.compress(Bitmap.CompressFormat.WEBP_LOSSY, 86, it) }
+                File(folder, "${e.id}.webp").outputStream().use { small().compress(Bitmap.CompressFormat.WEBP_LOSSY, 86, it) }
             }
             Log.i("Fulcro", "MINIATURE pronte")
             finish()

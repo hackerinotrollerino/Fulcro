@@ -56,12 +56,15 @@ fun ScoreBar(label: String, value: Int, detail: String?, color: Color = Material
 /** Un punto del grafico: [x] in una scala qualunque, [label] è il giorno o il minuto a parole. */
 data class Point(val x: Float, val y: Double, val label: String)
 
-/** Una misura nel tempo. Toccando o trascinando si legge il punto più vicino; all'inizio è scelto [start]. */
+/**
+ * Una misura nel tempo. Toccando o trascinando si legge il punto più vicino; all'inizio è scelto [start].
+ * Con [daily] la linea è una media e i valori di ogni giorno restano sotto, attenuati.
+ */
 @Composable
-fun LineChart(points: List<Point>, format: (Double) -> String, start: Int = points.lastIndex) {
+fun LineChart(points: List<Point>, format: (Double) -> String, start: Int = points.lastIndex, daily: List<Double>? = null) {
     var picked by remember(points.size, points.last()) { mutableStateOf(start) }
-    val lo = points.minOf { it.y }
-    val hi = points.maxOf { it.y }
+    val lo = minOf(points.minOf { it.y }, daily?.min() ?: Double.MAX_VALUE)
+    val hi = maxOf(points.maxOf { it.y }, daily?.max() ?: -Double.MAX_VALUE)
     val pad = ((hi - lo) * 0.15).coerceAtLeast(1.0)
     val first = points.first().x
     val span = (points.last().x - first).coerceAtLeast(0.001f)
@@ -71,7 +74,7 @@ fun LineChart(points: List<Point>, format: (Double) -> String, start: Int = poin
     val now = points[picked.coerceIn(points.indices)]
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
         Text(format(now.y), Modifier.alignByBaseline(), style = MaterialTheme.typography.headlineMediumEmphasized)
-        Note(now.label, Modifier.alignByBaseline())
+        Note(if (daily == null) now.label else "media di 7 giorni, ${now.label}: ${format(daily[picked.coerceIn(points.indices)])}", Modifier.alignByBaseline())
     }
     val line = MaterialTheme.colorScheme.primary
     val paper = MaterialTheme.colorScheme.surfaceBright
@@ -83,6 +86,7 @@ fun LineChart(points: List<Point>, format: (Double) -> String, start: Int = poin
         points.forEachIndexed { i, p -> val o = Offset(x(p) * size.width, y(p.y) * size.height); if (i == 0) path.moveTo(o.x, o.y) else path.lineTo(o.x, o.y) }
         val area = Path().apply { addPath(path); lineTo(size.width, size.height); lineTo(0f, size.height); close() }
         drawPath(area, Brush.verticalGradient(listOf(line.copy(alpha = 0.28f), line.copy(alpha = 0.02f))))
+        daily?.forEachIndexed { i, v -> drawCircle(line.copy(alpha = 0.32f), 2.5.dp.toPx(), Offset(x(points[i]) * size.width, y(v) * size.height)) }
         drawPath(path, line, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
         val o = Offset(x(now) * size.width, y(now.y) * size.height)
         drawLine(line.copy(alpha = 0.4f), Offset(o.x, 0f), Offset(o.x, size.height), 1.5.dp.toPx())

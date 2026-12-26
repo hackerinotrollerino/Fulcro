@@ -2,7 +2,10 @@
 
 package io.github.hackerinotrollerino.fulcro.ui
 
+import android.Manifest
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
@@ -48,6 +51,7 @@ import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,13 +80,17 @@ import io.github.hackerinotrollerino.fulcro.AppModel
 import io.github.hackerinotrollerino.fulcro.core.Catalog
 import io.github.hackerinotrollerino.fulcro.core.Dose
 import io.github.hackerinotrollerino.fulcro.core.Feel
+import io.github.hackerinotrollerino.fulcro.core.HeartSample
 import io.github.hackerinotrollerino.fulcro.core.HeartStatus
 import io.github.hackerinotrollerino.fulcro.core.Phase
 import io.github.hackerinotrollerino.fulcro.core.Safety
 import io.github.hackerinotrollerino.fulcro.core.SessionRunner
 import io.github.hackerinotrollerino.fulcro.core.SessionState
+import io.github.hackerinotrollerino.fulcro.core.SetRecord
 import io.github.hackerinotrollerino.fulcro.core.Step
 import io.github.hackerinotrollerino.fulcro.core.Symptom
+
+private const val NOTIFICA = "notifica"
 
 @Composable
 fun SessionScreen(model: AppModel) {
@@ -93,6 +101,11 @@ fun SessionScreen(model: AppModel) {
     DisposableEffect(Unit) {
         view.keepScreenOn = true
         onDispose { view.keepScreenOn = false }
+    }
+    // Fuori dall'app la sessione si segue dalla notifica: il permesso si chiede una volta sola, la prima volta che serve.
+    val ask = rememberAsk(ActivityResultContracts.RequestPermission()) { model.refresh() }
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33 && !model.nudged && NOTIFICA !in model.data.hidden) { model.hide(NOTIFICA); ask(Manifest.permission.POST_NOTIFICATIONS) }
     }
     BackHandler { if (s.phase == Phase.FINE) model.close() else model.act { it.pause(model.now) } }
     when (s.phase) {
@@ -113,7 +126,7 @@ fun SessionScreen(model: AppModel) {
             }) {
                 Column(Modifier.arrive(s.phase to s.index), Arrangement.spacedBy(16.dp)) {
                     when (s.phase) {
-                        Phase.PRONTO -> Ready(r, s)
+                        Phase.PRONTO -> Ready(model, r, s)
                         Phase.SERIE -> Working(model, r, s)
                         else -> Resting(model, r, s)
                     }
@@ -155,7 +168,7 @@ private fun Controls(model: AppModel, text: String, icon: ImageVector, onClick: 
 /** Sopra il palco: avanzamento, battito e voce. */
 @Composable
 private fun BoxScope.Overlay(model: AppModel, r: SessionRunner, s: SessionState) {
-    StageView(r.item.exercise, Modifier.fillMaxSize(), playing = s.pausedAt == null, covered = covered(56.dp, 40.dp))
+    StageView(r.item.exercise, Modifier.fillMaxSize(), playing = s.pausedAt == null, covered = covered(56.dp, 40.dp), thrifty = true)
     val items = r.plan.items
     val total = items.sumOf { it.seconds }
     val progress by animateFloatAsState(items.indices.sumOf { (items[it].seconds * r.progress(it)).toDouble() }.toFloat() / total, MaterialTheme.motionScheme.slowSpatialSpec(), label = "avanzamento")
@@ -198,7 +211,7 @@ private fun HeartPill(model: AppModel, s: SessionState, r: SessionRunner) {
 }
 
 @Composable
-private fun Ready(r: SessionRunner, s: SessionState) {
+private fun Ready(model: AppModel, r: SessionRunner, s: SessionState) {
     val e = r.item.exercise
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), Arrangement.spacedBy(16.dp)) {
         Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
@@ -210,6 +223,8 @@ private fun Ready(r: SessionRunner, s: SessionState) {
             Note((if (e.dose is Dose.Reps) "ripetizioni" else "secondi") + if (e.dose.perSide) "\nper lato" else "", align = TextAlign.End)
         }
     }
+    // Il recupero dura poco e la domanda si perde: resta qui finché non si riparte.
+    Rating(model, r, s, short = true)
     // Alla prima serie serve sapere come si fa, dalla seconda cosa correggere.
     if (s.set == 1) Group { e.steps.forEachIndexed { i, step -> custom({ Number(i + 1) }, null, null, null) { Text(step, style = MaterialTheme.typography.bodyLarge) } } }
     else Group("Da evitare") { e.mistakes.forEach { m -> custom({ RoundIcon(Segni.Chiudi, Tint.ALERT) }, null, null, null) { Text(m, style = MaterialTheme.typography.bodyLarge) } } }
@@ -226,7 +241,11 @@ private fun ColumnScope.Working(model: AppModel, r: SessionRunner, s: SessionSta
     Text(when { timed == null -> "${s.target}"; timed.step != Step.TIENI -> "${(timed.leftMs + 999) / 1000}"; else -> clock(timed.leftMs) },
         Modifier.align(Alignment.CenterHorizontally), style = figures(140), maxLines = 1)
     if (timed != null) Wave(timed.leftMs.toFloat() / timed.totalMs)
+    // Con la voce accesa le ripetizioni hanno un ritmo: l'onda si accorcia di una alla volta.
+    val rep = if (model.data.pace && model.data.voice) r.paced(model.now) else null
+    if (rep != null) Wave(1 - rep.toFloat() / r.total, beat = (e.dose as Dose.Reps).secondsPerRep * 1000)
     Text(when {
+        rep == r.total -> "Finite: premi Fatto"
         timed == null -> if (e.dose.perSide) "ripetizioni per lato" else "ripetizioni"
         timed.step == Step.PREPARATI -> "Mettiti in posizione"
         timed.step == Step.CAMBIA -> "Cambia lato"
@@ -236,10 +255,10 @@ private fun ColumnScope.Working(model: AppModel, r: SessionRunner, s: SessionSta
     Note(e.breathing, Modifier.align(Alignment.CenterHorizontally), TextAlign.Center)
 }
 
-/** Onda che si accorcia con il tempo che resta. */
+/** Onda che si accorcia con quello che resta. [beat]: ogni quanti millisecondi cambia [left], per arrivarci senza scatti. */
 @Composable
-private fun Wave(left: Float, thick: Dp = 8.dp) {
-    val shown by animateFloatAsState(left, tween(200, easing = LinearEasing), label = "tempo")
+private fun Wave(left: Float, thick: Dp = 8.dp, beat: Int = 200) {
+    val shown by animateFloatAsState(left, tween(beat, easing = LinearEasing), label = "tempo")
     val stroke = with(LocalDensity.current) { Stroke(thick.toPx(), cap = StrokeCap.Round) }
     val ink = LocalContentColor.current
     LinearWavyProgressIndicator({ shown }, Modifier.fillMaxWidth().height(thick * 2.4f), ink, ink.copy(alpha = 0.2f), stroke, stroke, gapSize = thick)
@@ -262,19 +281,23 @@ private fun Resting(model: AppModel, r: SessionRunner, s: SessionState) {
     Rating(model, r, s)
 }
 
-/** Fatica percepita e ripetizioni vere dell'ultima serie: sono i due dati con cui l'app sceglie la prossima volta. */
+/** Fatica percepita e ripetizioni vere dell'ultima serie: sono i due dati con cui l'app sceglie la prossima volta. [short]: solo la fatica. */
 @Composable
-private fun Rating(model: AppModel, r: SessionRunner, s: SessionState) {
+private fun Rating(model: AppModel, r: SessionRunner, s: SessionState, short: Boolean = false) {
     val done = s.toRate?.let { r.records.getOrNull(it) } ?: return
     val felt = Feel.entries.firstOrNull { it.rpe == done.rpe }
-    val seconds = Catalog.get(done.exerciseId).dose is Dose.Seconds
+    val exercise = Catalog.get(done.exerciseId)
+    val seconds = exercise.dose is Dose.Seconds
+    // Se intanto si è passati a un altro esercizio, dire di quale si parla.
+    val other = s.phase != Phase.FINE && exercise.id != r.item.exercise.id
     Group {
         block {
-            Asked("Quanto è stata dura?", felt?.label)
-            Choice(Feel.entries, felt, { it.label }, model::rate) { Face(5 - it.ordinal) }
+            Asked(if (other) "${exercise.name}: quanto è stata dura?" else "Quanto è stata dura?", felt?.label)
+            Choice(Feel.entries.reversed(), felt, { it.label }, model::rate) { Face(5 - it.ordinal) }
+            Ends("Durissima", "Leggera")
             if (felt != null && felt.rpe > r.plan.policy.maxRpe) Note("Oltre il previsto di oggi: più recupero e serie più corte.")
         }
-        custom(null, null, null, {
+        if (!short) custom(null, null, null, {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 FilledTonalIconButton({ model.correct(done.done - 1) }, IconButtonDefaults.shapes(), Modifier.size(48.dp)) { Icon(Segni.Meno, "Una in meno") }
                 Text("${done.done}", Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.headlineSmallEmphasized, color = MaterialTheme.colorScheme.onSurface)
@@ -297,6 +320,7 @@ private fun Hold(model: AppModel, r: SessionRunner, s: SessionState) {
                 Box(Modifier.size(232.dp).clip(MaterialShapes.Heart.toShape()).background(colors.error), Alignment.Center) { Text(bpm?.toString() ?: "–", style = figures(72), color = colors.onError) }
                 Text("Hai superato il limite di $limit battiti. Respira lento, senza trattenere il fiato.", textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
                 Text(when {
+                    s.last -> if (ready) "Il battito è sceso. Era l'ultima serie." else "Era l'ultima serie: resta seduto finché il battito scende."
                     ready && s.holds >= SessionRunner.FERMATE_MASSIME -> "Seconda fermata: per oggi resta solo il defaticamento."
                     ready -> "Il battito è sceso. Riprendi solo se ti senti bene."
                     bpm == null -> "Senza battito dall'orologio aspetta almeno 3 minuti."
@@ -304,10 +328,10 @@ private fun Hold(model: AppModel, r: SessionRunner, s: SessionState) {
                 }, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
                 if (model.now - s.since > 300_000 && !ready) EmergencyText()
             }
-            BigButton("Riprendi", Modifier.fillMaxWidth(), Segni.Avvia, 72.dp, ready, ButtonDefaults.buttonColors(colors.error, colors.onError)) { model.act { it.resume(model.now) } }
+            BigButton(if (s.last) "Vedi il riepilogo" else "Riprendi", Modifier.fillMaxWidth(), Segni.Avvia, 72.dp, ready, ButtonDefaults.buttonColors(colors.error, colors.onError)) { model.act { it.resume(model.now) } }
             Row {
                 TextButton({ model.askSymptom = true }) { Text("Non sto bene", color = colors.onErrorContainer) }
-                TextButton({ model.act { it.end() } }) { Text("Basta per oggi", color = colors.onErrorContainer) }
+                if (!s.last) TextButton({ model.act { it.end() } }) { Text("Basta per oggi", color = colors.onErrorContainer) }
             }
         }
     }
@@ -315,10 +339,9 @@ private fun Hold(model: AppModel, r: SessionRunner, s: SessionState) {
 
 @Composable
 private fun Summary(model: AppModel, r: SessionRunner, s: SessionState) {
-    val end = remember { model.now }
-    val minutes = ((end - r.startedAt) / 60_000).toInt().coerceAtLeast(1)
+    val minutes = remember { r.summary(model.now).minutes.coerceAtLeast(1) }
     val beats = r.records.mapNotNull { it.hrAvg }
-    val heart = model.data.sessions.lastOrNull()?.takeIf { it.startedAt == r.startedAt }?.heart.orEmpty()
+    val heart = r.beats
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer).statusBarsPadding().navigationBarsPadding()) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(Margine).arrive(Unit), Arrangement.spacedBy(20.dp)) {
             if (r.records.isEmpty()) Row(Modifier.padding(horizontal = 8.dp, vertical = 12.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically) {
@@ -336,16 +359,34 @@ private fun Summary(model: AppModel, r: SessionRunner, s: SessionState) {
                 Text("Hai superato il limite ${n(s.holds, "volta", "volte")}. Resta seduto finché il battito scende.", style = MaterialTheme.typography.bodyLarge)
             }
             if (s.toRate != null) Rating(model, r, s)
-            if (heart.size >= 6) Panel(title = "Battito durante la sessione") {
-                LineChart(heart.map { Point(((it.at - r.startedAt) / 60_000f), it.bpm.toDouble(), "minuto ${(it.at - r.startedAt) / 60_000 + 1}") }, { "%.0f".format(it) }, heart.indices.maxBy { heart[it].bpm })
-            }
-            if (r.records.isNotEmpty()) Group("Cosa hai fatto") {
-                for ((id, sets) in r.records.groupBy { it.exerciseId }) row(Catalog.get(id).name, trailing = {
-                    Text(sets.joinToString(", ") { "${it.done}" } + if (Catalog.get(id).dose is Dose.Seconds) " s" else "", style = MaterialTheme.typography.titleMediumEmphasized, color = MaterialTheme.colorScheme.onSurface)
-                })
-            }
+            HeartTrace(heart, r.startedAt)
+            if (r.records.isNotEmpty()) DoneSets("Cosa hai fatto", r.records)
         }
         BigButton("Chiudi", Modifier.fillMaxWidth().padding(Margine, 8.dp, Margine, 12.dp)) { model.close() }
+    }
+}
+
+/** Il battito minuto per minuto; all'inizio è scelto il punto più alto. */
+@Composable
+fun HeartTrace(heart: List<HeartSample>, startedAt: Long) {
+    if (heart.size < 6) return
+    Panel(title = "Battito durante la sessione") {
+        LineChart(heart.map { Point(((it.at - startedAt) / 60_000f), it.bpm.toDouble(), "minuto ${(it.at - startedAt) / 60_000 + 1}") }, { "%.0f".format(it) }, heart.indices.maxBy { heart[it].bpm })
+    }
+}
+
+/** Le serie di una sessione, un esercizio per riga. [felt]: con lo sforzo dichiarato. */
+@Composable
+fun DoneSets(title: String, sets: List<SetRecord>, felt: Boolean = false) = Group(title) {
+    for ((id, own) in sets.groupBy { it.exerciseId }) {
+        val e = Catalog.find(id) ?: continue
+        val notes = listOfNotNull(
+            own.mapNotNull { it.rpe }.maxOrNull()?.takeIf { felt }?.let { rpe -> Feel.entries.firstOrNull { it.rpe == rpe }?.label },
+            own.mapNotNull { it.hrPeak }.maxOrNull()?.takeIf { felt }?.let { "fino a $it battiti" }, "oltre il limite".takeIf { own.any { it.overLimit } },
+        )
+        row(e.name, notes.joinToString(", ").replaceFirstChar(Char::uppercase).ifEmpty { null }, trailing = {
+            Text(own.joinToString(", ") { "${it.done}" } + if (e.dose is Dose.Seconds) " s" else "", style = MaterialTheme.typography.titleMediumEmphasized, color = MaterialTheme.colorScheme.onSurface)
+        })
     }
 }
 

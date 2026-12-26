@@ -218,7 +218,7 @@ fun Reward(d: AppData, today: LocalDate, startedAt: Long, records: Int) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Fatto!", Modifier.semantics { heading() }, style = MaterialTheme.typography.displaySmallEmphasized)
             Text(when {
-                !counts -> "Sotto i 5 minuti la salute non sale. Quando vuoi c'è un'altra sessione."
+                !counts -> "Con meno di 5 minuti, o quasi senza esercizio, la salute non sale. Quando vuoi c'è un'altra sessione."
                 v.value > was -> "Salute +${v.value - was}"
                 v.value == 100 -> "La salute resta a 100."
                 else -> "Per oggi la salute era già salita: questa è in più."

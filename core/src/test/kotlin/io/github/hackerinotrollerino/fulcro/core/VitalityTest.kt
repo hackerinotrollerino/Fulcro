@@ -270,6 +270,31 @@ class VitalityTest {
     }
 
     @Test
+    fun `il secondo avviso tace quando non c'è niente da perdere`() {
+        val today = start.plusDays(3)
+        val d = data("xxx")
+        assertTrue(Reminders.message(d, today, NudgeKind.SECONDO) != null)
+        val tired = d.copy(feelings = mapOf(today to 1))
+        assertNull(Reminders.message(tired, today, NudgeKind.SECONDO))
+        assertEquals("la salute è ferma: saltare non toglie niente", 0, Vitality.of(tired, today).loss)
+        assertEquals(2, Vitality.of(d, today).loss)
+    }
+
+    @Test
+    fun `l'ora scelta a mano vale sempre, quella imparata mai di notte`() {
+        for (h in 0..23) for (m in listOf(0, 30)) {
+            val at = LocalTime.of(h, m)
+            val chosen = AppData(reminders = ReminderSettings(minute = h * 60 + m))
+            assertEquals(at, Reminders.time(chosen, zone))
+            assertEquals(start.atTime(at), generateSequence(Reminders.next(chosen, start.minusDays(1).atTime(23, 59), zone)) { Reminders.next(chosen, it.first, zone) }.first { it.second == NudgeKind.PROMEMORIA }.first)
+            assertFalse("$at scelta da te", Reminders.muted(chosen, NudgeKind.PROMEMORIA, at))
+            assertFalse("$at, fra un'ora", Reminders.muted(AppData(), NudgeKind.PROMEMORIA, at, later = true))
+            assertEquals("$at imparata", h < 6 || (h == 6 && m < 30) || h == 23, Reminders.muted(AppData(), NudgeKind.PROMEMORIA, at) && at != LocalTime.of(22, 30))
+        }
+        assertTrue("il secondo avviso non l'hai scelto tu", Reminders.muted(AppData(reminders = ReminderSettings(minute = 180)), NudgeKind.SECONDO, LocalTime.of(5, 30)))
+    }
+
+    @Test
     fun `dopo una pausa lunga si dirada`() {
         val d = data("x")
         val told = (1L..60L).filter { Reminders.message(d, start.plusDays(it), NudgeKind.PROMEMORIA) != null }

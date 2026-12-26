@@ -22,6 +22,7 @@ object Reminders {
     private val USUAL = LocalTime.of(18, 0)
     private val LAST = LocalTime.of(21, 30)
     private val RECAP = LocalTime.of(9, 0)
+    private val AWAKE = LocalTime.of(6, 30)..LocalTime.of(22, 30)
     /** Dopo una pausa lunga insistere non serve: gli avvisi si diradano. */
     private const val SOME_DAYS = 7L
     private const val MANY_DAYS = 21L
@@ -39,16 +40,23 @@ object Reminders {
     /** Il secondo avviso, due ore e mezza dopo; se è troppo tardi non c'è. */
     private fun second(first: LocalTime): LocalTime? = LAST.takeIf { first > LAST.minusMinutes(150) && first <= LAST.minusHours(1) } ?: first.plusMinutes(150).takeIf { it in first..LAST }
 
+    /** Di notte si sta zitti, ma solo se l'ora l'ha scelta l'app: quella scelta a mano e "Fra un'ora" ([later]) valgono sempre. */
+    fun muted(d: AppData, kind: NudgeKind, now: LocalTime, later: Boolean = false): Boolean =
+        now !in AWAKE && !later && !(kind == NudgeKind.PROMEMORIA && d.reminders.minute != null)
+
     /** Il prossimo momento in cui controllare se avvisare. */
     fun next(d: AppData, now: LocalDateTime, zone: ZoneId = ZoneId.systemDefault()): Pair<LocalDateTime, NudgeKind>? {
         if (!d.reminders.on) return null
         val first = time(d, zone)
+        val second = second(first)?.takeIf { d.reminders.again }
+        // Due avvisi alla stessa ora si coprirebbero: il riepilogo può aspettare qualche minuto.
+        val recap = generateSequence(RECAP) { it.plusMinutes(10) }.first { it != first && it != second }
         return (0L..7L).asSequence().flatMap { i ->
             val day = now.toLocalDate().plusDays(i)
             listOfNotNull(
-                (day.atTime(RECAP) to NudgeKind.RIEPILOGO).takeIf { d.reminders.recap && day.dayOfWeek == DayOfWeek.MONDAY },
+                (day.atTime(recap) to NudgeKind.RIEPILOGO).takeIf { d.reminders.recap && day.dayOfWeek == DayOfWeek.MONDAY },
                 day.atTime(first) to NudgeKind.PROMEMORIA,
-                second(first)?.takeIf { d.reminders.again }?.let { day.atTime(it) to NudgeKind.SECONDO },
+                second?.let { day.atTime(it) to NudgeKind.SECONDO },
             ).sortedBy { it.first }
         }.firstOrNull { it.first > now }
     }
@@ -66,7 +74,7 @@ object Reminders {
         val what = plan.focus.take(3).map { it.short }.let { l -> if (l.size < 2) l.joinToString() else l.dropLast(1).joinToString() + " e " + l.last() }.replaceFirstChar(Char::uppercase)
         if (kind == NudgeKind.SECONDO) {
             // Il secondo avviso ha senso solo se c'è qualcosa da salvare.
-            if (away == null || away > 3 || v.loss == 0) return null
+            if (away == null || away > 3 || d.stopped(today) || v.loss == 0) return null
             val short = (d.copy(minutes = SHORT_MINUTES).plan(today) as? Plan.Session)?.let(v::gain) ?: 0
             val text = if (short > 0) "Salvi la giornata e la salute sale da ${v.value} a ${v.value + short}." else "Salvi la giornata e tieni la salute a ${v.value}."
             return Nudge(kind, "Bastano $SHORT_MINUTES minuti", text, SHORT_MINUTES, v.value)

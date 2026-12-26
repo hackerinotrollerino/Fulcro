@@ -20,31 +20,47 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import io.github.hackerinotrollerino.fulcro.AppModel
 import io.github.hackerinotrollerino.fulcro.core.Analysis
-import io.github.hackerinotrollerino.fulcro.core.AppData
 import io.github.hackerinotrollerino.fulcro.core.Exercise
+import io.github.hackerinotrollerino.fulcro.core.HeartSample
 import io.github.hackerinotrollerino.fulcro.core.Muscle
+import io.github.hackerinotrollerino.fulcro.core.Planner
+import io.github.hackerinotrollerino.fulcro.core.SessionRecord
+import io.github.hackerinotrollerino.fulcro.core.SetRecord
 import io.github.hackerinotrollerino.fulcro.core.Trend
-import io.github.hackerinotrollerino.fulcro.scena.Look
 import io.github.hackerinotrollerino.fulcro.scena.Glow
+import io.github.hackerinotrollerino.fulcro.scena.Look
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
+import java.util.Locale
 import kotlin.math.roundToInt
 
-private class Series(val title: String, val note: String?, val points: List<Pair<LocalDate, Double>>, val format: (Double) -> String)
+private class Series(val title: String, val note: String?, val points: List<Pair<LocalDate, Double>>, val smooth: Boolean = true, val format: (Double) -> String)
 
 @Composable
-fun TrendsScreen(d: AppData, today: LocalDate, padding: PaddingValues, onOpen: (Exercise) -> Unit) {
+fun TrendsScreen(model: AppModel, padding: PaddingValues, onOpen: (Exercise) -> Unit) {
+    val d = model.data
+    val today = model.today
+    var opened by remember { mutableStateOf<SessionRecord?>(null) }
     val rest = remember(d) { d.restingHr(today) }
-    val needs = remember(d) { d.needs(today) }
+    // Solo le aree in cui il bisogno decide davvero cosa entra nella sessione.
+    val needs = remember(d) { d.needs(today).filter { it.area in Planner.MAIN } }
     val stats = remember(d) { Analysis.exerciseStats(d.history, rest) }
     val load = remember(d) { Analysis.muscleLoad(d.history, today) }
     Page("Andamenti", padding) {
@@ -71,7 +87,7 @@ fun TrendsScreen(d: AppData, today: LocalDate, padding: PaddingValues, onOpen: (
         }
         item("bisogno") {
             Panel(title = "Su cosa lavorare") {
-                Note("Più la barra è lunga, più l'area ha la precedenza nella prossima sessione. Conta il test, il lavoro delle ultime due settimane e la fatica.")
+                Note("Più la barra è lunga, più l'area ha bisogno di lavoro: contano il test, le ultime due settimane e la fatica. Nei giorni di forza si parte da petto, addominali, gambe e schiena; negli altri da fiato, mobilità ed equilibrio. Postura e respiro hanno sempre un posto loro.")
                 needs.forEach { ScoreBar(it.area.label, it.score.roundToInt(), it.reasons.joinToString(". ")) }
             }
         }
@@ -89,8 +105,7 @@ fun TrendsScreen(d: AppData, today: LocalDate, padding: PaddingValues, onOpen: (
         }
         val series = listOf(
             Series("Battito a riposo", "Con l'allenamento tende a scendere.", d.health.mapNotNull { h -> h.restingHr?.let { h.date to it.toDouble() } }) { "%.0f".format(it) },
-            Series("Recupero dopo le serie", "Battiti in meno dopo un minuto di riposo. Più è alto, meglio recuperi.",
-                d.history.filter { it.recovery60 != null }.groupBy { it.date }.map { (day, l) -> day to l.map { it.recovery60!! }.average() }.sortedBy { it.first }) { "−%.0f".format(it) },
+            recovery(d.history),
             Series("Variabilità del battito", "Millisecondi. Conta come cambia nel tempo, non il numero in sé.", d.health.mapNotNull { h -> h.hrvMs?.let { h.date to it } }) { "%.0f ms".format(it) },
             Series("Sonno", null, d.health.mapNotNull { h -> h.sleepMinutes?.let { h.date to it.toDouble() } }) { "%d h %02d".format(it.toInt() / 60, it.toInt() % 60) },
         )
@@ -99,21 +114,54 @@ fun TrendsScreen(d: AppData, today: LocalDate, padding: PaddingValues, onOpen: (
             if (recent.size >= 2) item(s.title) {
                 Panel(title = s.title) {
                     s.note?.let { Note(it) }
-                    LineChart(recent.map { (day, v) -> Point(day.toEpochDay().toFloat() - recent.first().first.toEpochDay(), v, day.format(shortDay)) }, s.format)
+                    // Queste misure ballano da un giorno all'altro: quello che conta è la media, i valori del giorno restano sotto.
+                    val shown = if (s.smooth) Analysis.rolling(recent) else recent
+                    LineChart(shown.map { (day, v) -> Point(day.toEpochDay().toFloat() - recent.first().first.toEpochDay(), v, day.format(shortDay)) }, s.format, daily = if (s.smooth) recent.map { it.second } else null)
                 }
             }
         }
         if (d.sessions.isNotEmpty()) item("sessioni") {
             Group("Ultime sessioni") {
                 d.sessions.takeLast(10).reversed().forEach { s ->
-                    row(s.date.format(shortDay), listOfNotNull(s.heart.takeIf { it.isNotEmpty() }?.let { h -> "battito medio ${h.map { it.bpm }.average().roundToInt()}" },
-                        if (s.holds > 0) n(s.holds, "fermata", "fermate") else null, if (s.completed) null else "interrotta").joinToString(", ").replaceFirstChar(Char::uppercase).ifEmpty { null },
-                        Segni.Manubrio, if (s.completed) Tint.ONE else Tint.TWO, trailing = { Text(n(s.minutes.coerceAtLeast(1), "minuto", "minuti"), style = MaterialTheme.typography.labelLarge) })
+                    row(s.date.format(shortDay), listOfNotNull(s.hrAvg?.let { "battito medio $it" },
+                        if (s.holds > 0) n(s.holds, "fermata", "fermate") else null, if (s.completed) null else "non completata").joinToString(", ").replaceFirstChar(Char::uppercase).ifEmpty { null },
+                        Segni.Manubrio, if (s.completed) Tint.ONE else Tint.TWO, { opened = s }, trailing = { Text(n(s.minutes.coerceAtLeast(1), "minuto", "minuti"), style = MaterialTheme.typography.labelLarge) })
                 }
             }
         }
     }
+    opened?.let { SessionSheet(model, it) { opened = null } }
 }
+
+/** Il recupero si misura a mezzo minuto; finché le misure nuove sono poche si mostrano quelle di prima, prese a un minuto. */
+private fun recovery(history: List<SetRecord>): Series {
+    fun by(value: (SetRecord) -> Int?) = history.filter { value(it) != null }.groupBy { it.date }.map { (day, l) -> day to l.mapNotNull(value).average() }.sortedBy { it.first }
+    val new = by { it.recovery30 }
+    val old = by { it.recovery60 }
+    val short = new.size >= 2 || old.size < 2
+    return Series("Recupero dopo le serie", "Battiti in meno dopo ${if (short) "mezzo minuto" else "un minuto"} di riposo. Più è alto, meglio recuperi.", if (short) new else old, smooth = false) { "−%.0f".format(it) }
+}
+
+/** Una sessione passata: cosa è stato fatto, quanto è costato e com'è andato il battito. */
+@Composable
+private fun SessionSheet(model: AppModel, s: SessionRecord, onClose: () -> Unit) {
+    val sets = remember(s) { model.data.setsOf(s) }
+    val heart by produceState(emptyList<HeartSample>(), s) { value = model.trace(s) }
+    Sheet(s.date.format(shortDay).replaceFirstChar(Char::uppercase), listOfNotNull(
+        "Dalle ${hour.format(Instant.ofEpochMilli(s.startedAt).atZone(ZoneId.systemDefault()))}", if (s.completed) "programma completo" else "programma non completato",
+        if (s.holds > 0) n(s.holds, "fermata per il battito", "fermate per il battito") else null).joinToString(", ") + ".", onClose) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Figure("${s.minutes.coerceAtLeast(1)}", if (s.minutes <= 1) "minuto" else "minuti", Tint.ONE, Modifier.weight(1f))
+            if (sets.isNotEmpty()) Figure("${sets.size}", "serie", Tint.TWO, Modifier.weight(1f))
+            s.hrAvg?.let { Figure("$it", "battito medio", Tint.THREE, Modifier.weight(1.2f)) }
+        }
+        HeartTrace(heart, s.startedAt)
+        if (sets.isNotEmpty()) DoneSets("Cosa hai fatto", sets, felt = true)
+        else Panel { Note("Quel giorno c'è stata più di una sessione, e le serie di allora non dicono di quale fossero.") }
+    }
+}
+
+private val hour = DateTimeFormatter.ofPattern("H:mm", Locale.ITALIAN)
 
 /** Il corpo in 3D con i muscoli colorati secondo quanto hanno lavorato in settimana. */
 @Composable

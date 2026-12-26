@@ -54,9 +54,11 @@ import io.github.hackerinotrollerino.fulcro.core.Area
 import io.github.hackerinotrollerino.fulcro.core.Box as Zone
 import io.github.hackerinotrollerino.fulcro.core.Catalog
 import io.github.hackerinotrollerino.fulcro.core.Dose
+import io.github.hackerinotrollerino.fulcro.core.Drive
 import io.github.hackerinotrollerino.fulcro.core.Exercise
 import io.github.hackerinotrollerino.fulcro.core.Feel
 import io.github.hackerinotrollerino.fulcro.core.Guides
+import io.github.hackerinotrollerino.fulcro.core.Plan
 import io.github.hackerinotrollerino.fulcro.core.Role
 
 // ---- Catalogo
@@ -137,6 +139,14 @@ fun ExerciseDetail(e: Exercise, model: AppModel, onOpen: (Exercise) -> Unit, onB
         Text(guide.purpose, Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.bodyLarge)
         Choice(Tab.entries, tab, { it.label }, { if (it != tab) { tab = it; if (it == Tab.COME) stage.resetView() } })
         if (muscles) return@StagePane MuscleGuide(guide, focus, picked, ::pick)
+        // Il motivo per cui oggi non si può, se non si può: lo sforzo del giorno ha un tetto.
+        val plan = remember(e.id, model.data, model.today) { model.data.single(e, model.today) }
+        if (plan is Plan.Session) BigButton("Allenati con questo", Modifier.fillMaxWidth(), Segni.Avvia) { model.start(plan) }
+        else Note(when {
+            plan is Plan.Blocked -> "Allenamenti in pausa: trovi il perché in Oggi."
+            e.effort > model.data.limits.drive.effort -> "Per allenarti con questo scegli \"${Drive.entries.first { it.effort >= e.effort }.label}\" nel Profilo."
+            else -> "Oggi è meglio qualcosa di più leggero: hai bisogno di recuperare."
+        }, Modifier.padding(horizontal = 8.dp))
         Group {
             e.steps.forEachIndexed { i, step -> custom({ Number(i + 1) }, null, null, null) { Text(step, style = MaterialTheme.typography.bodyLarge) } }
             custom({ RoundIcon(Segni.Respiro, Tint.THREE) }, null, null, null) { Text(e.breathing, style = MaterialTheme.typography.bodyLarge) }
@@ -154,6 +164,8 @@ fun ExerciseDetail(e: Exercise, model: AppModel, onOpen: (Exercise) -> Unit, onB
             easier?.let { variant(it, "Più facile") { onOpen(it) } }
             harder.forEach { variant(it, "Più difficile") { onOpen(it) } }
         }
+        val out = e.id in model.data.avoided
+        Group { toggle("Proponimelo", if (out) "Non compare nelle sessioni." else "Può entrare nelle tue sessioni.", Segni.Vietato, Tint.TWO, !out) { on -> model.update { it.copy(avoided = if (on) it.avoided - e.id else it.avoided + e.id) } } }
     }
 }
 
