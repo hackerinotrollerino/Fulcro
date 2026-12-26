@@ -18,6 +18,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -50,9 +51,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -64,9 +65,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -76,6 +77,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.hackerinotrollerino.fulcro.AppModel
 import io.github.hackerinotrollerino.fulcro.core.Catalog
 import io.github.hackerinotrollerino.fulcro.core.Dose
@@ -97,11 +99,7 @@ fun SessionScreen(model: AppModel) {
     val r = model.runner ?: return
     val s = model.live ?: return
     var told by remember { mutableStateOf<Symptom?>(null) }
-    val view = LocalView.current
-    DisposableEffect(Unit) {
-        view.keepScreenOn = true
-        onDispose { view.keepScreenOn = false }
-    }
+    KeepAwake()
     // Fuori dall'app la sessione si segue dalla notifica: il permesso si chiede una volta sola, la prima volta che serve.
     val ask = rememberAsk(ActivityResultContracts.RequestPermission()) { model.refresh() }
     LaunchedEffect(Unit) {
@@ -118,12 +116,12 @@ fun SessionScreen(model: AppModel) {
             val color by animateColorAsState(tint?.container ?: MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.motionScheme.defaultEffectsSpec(), label = "pannello")
             StagePane(0.46f, color, tint?.ink ?: MaterialTheme.colorScheme.onSurface, stage = { Overlay(model, r, s) }, footer = {
                 when (s.phase) {
-                    Phase.PRONTO -> Controls(model, if (s.set == 1) "Inizia" else "Serie ${s.set}", Segni.Avvia) { model.act { it.start(model.now) } }
-                    Phase.SERIE -> if (r.item.exercise.dose is Dose.Reps) Controls(model, "Fatto", Segni.Fatto) { model.act { it.stopSet(model.now) } }
-                    else Controls(model, "Ferma", Segni.Ferma) { model.act { it.stopSet(model.now) } }
+                    Phase.PRONTO -> Controls(model, if (s.set == 1) "Inizia" else "Serie ${s.set}", Segni.Avvia) { model.forward { it.start(model.now) } }
+                    Phase.SERIE -> if (r.item.exercise.dose is Dose.Reps) Controls(model, "Fatto", Segni.Fatto) { model.forward { it.stopSet(model.now) } }
+                    else Controls(model, "Ferma", Segni.Ferma) { model.forward { it.stopSet(model.now) } }
                     else -> Controls(model, "Vai subito", Segni.Salta) { model.startSet() }
                 }
-            }) {
+            }, low = 120.dp) {
                 Column(Modifier.arrive(s.phase to s.index), Arrangement.spacedBy(16.dp)) {
                     when (s.phase) {
                         Phase.PRONTO -> Ready(model, r, s)
@@ -139,7 +137,7 @@ fun SessionScreen(model: AppModel) {
         Group {
             row("Salta questo esercizio", icon = Segni.Salta, tint = Tint.ONE, onClick = { model.act { it.skipExercise(model.now) } })
             row("Non sto bene", icon = Segni.Malessere, tint = Tint.ALERT, onClick = { model.askSymptom = true })
-            row("Termina la sessione", icon = Segni.Chiudi, onClick = { model.act { it.end() } })
+            row("Termina la sessione", icon = Segni.Chiudi, onClick = { model.act { it.end(model.now) } })
         }
     }
     if (model.askSymptom) SymptomSheet("Cosa senti?", { model.askSymptom = false }) { x ->
@@ -168,7 +166,8 @@ private fun Controls(model: AppModel, text: String, icon: ImageVector, onClick: 
 /** Sopra il palco: avanzamento, battito e voce. */
 @Composable
 private fun BoxScope.Overlay(model: AppModel, r: SessionRunner, s: SessionState) {
-    StageView(r.item.exercise, Modifier.fillMaxSize(), playing = s.pausedAt == null, covered = covered(56.dp, 40.dp), thrifty = true)
+    // Nella finestra bassa di uno schermo diviso il posto serve al conto alla rovescia: restano i comandi, senza il robot.
+    BoxWithConstraints(Modifier.fillMaxSize()) { if (maxHeight > 200.dp) StageView(r.item.exercise, Modifier.fillMaxSize(), playing = s.pausedAt == null, covered = covered(56.dp, 40.dp), thrifty = true) }
     val items = r.plan.items
     val total = items.sumOf { it.seconds }
     val progress by animateFloatAsState(items.indices.sumOf { (items[it].seconds * r.progress(it)).toDouble() }.toFloat() / total, MaterialTheme.motionScheme.slowSpatialSpec(), label = "avanzamento")
@@ -215,7 +214,8 @@ private fun Ready(model: AppModel, r: SessionRunner, s: SessionState) {
     val e = r.item.exercise
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), Arrangement.spacedBy(16.dp)) {
         Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
-            Text(e.name, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMediumEmphasized)
+            // Senza la voce dell'app è l'unico segno, per chi non vede, che il recupero è finito.
+            Text(e.name, Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.headlineMediumEmphasized)
             Note(if (r.item.sets > 1) "Serie ${s.set} di ${r.item.sets}" else r.item.block.label)
         }
         Column(horizontalAlignment = Alignment.End) {
@@ -234,16 +234,16 @@ private fun Ready(model: AppModel, r: SessionRunner, s: SessionState) {
 private fun ColumnScope.Working(model: AppModel, r: SessionRunner, s: SessionState) {
     val e = r.item.exercise
     val timed = r.timed(model.now)
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+    // Quanto prendono nome e istruzione: con il testo ingrandito vanno a capo, e il numero deve starci lo stesso.
+    val density = LocalDensity.current
+    var name by remember { mutableIntStateOf(with(density) { 28.dp.roundToPx() }) }
+    var hint by remember { mutableIntStateOf(with(density) { 32.dp.roundToPx() }) }
+    Row(Modifier.fillMaxWidth().onSizeChanged { name = it.height }.padding(horizontal = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         Text(e.name, Modifier.weight(1f).padding(end = 12.dp), style = MaterialTheme.typography.titleLargeEmphasized)
         if (r.item.sets > 1) Text("${s.set} di ${r.item.sets}", style = MaterialTheme.typography.titleLarge)
     }
-    Text(when { timed == null -> "${s.target}"; timed.step != Step.TIENI -> "${(timed.leftMs + 999) / 1000}"; else -> clock(timed.leftMs) },
-        Modifier.align(Alignment.CenterHorizontally), style = figures(140), maxLines = 1)
-    if (timed != null) Wave(timed.leftMs.toFloat() / timed.totalMs)
-    // Con la voce accesa le ripetizioni hanno un ritmo: l'onda si accorcia di una alla volta.
     val rep = if (model.data.pace && model.data.voice) r.paced(model.now) else null
-    if (rep != null) Wave(1 - rep.toFloat() / r.total, beat = (e.dose as Dose.Reps).secondsPerRep * 1000)
+    // Sta sopra il numero perché è un'istruzione: sotto sarebbe la prima a uscire da un pannello basso.
     Text(when {
         rep == r.total -> "Finite: premi Fatto"
         timed == null -> if (e.dose.perSide) "ripetizioni per lato" else "ripetizioni"
@@ -251,7 +251,14 @@ private fun ColumnScope.Working(model: AppModel, r: SessionRunner, s: SessionSta
         timed.step == Step.CAMBIA -> "Cambia lato"
         e.dose.perSide -> if (timed.second) "Secondo lato" else "Primo lato"
         else -> "Avanti così"
-    }, Modifier.align(Alignment.CenterHorizontally).semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.headlineSmallEmphasized)
+    }, Modifier.align(Alignment.CenterHorizontally).onSizeChanged { hint = it.height }.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.headlineSmallEmphasized, textAlign = TextAlign.Center)
+    // Il numero prende l'altezza che resta sotto nome e istruzione, e in larghezza si riduce se non ci sta.
+    val room = LocalRoom.current
+    val tall = with(density) { minOf(140.sp.toDp(), ((room - 68.dp - (name + hint).toDp()) / 1.17f).coerceAtLeast(56.dp)) }
+    Fitted(when { timed == null -> "${s.target}"; timed.step != Step.TIENI -> "${(timed.leftMs + 999) / 1000}"; else -> clock(timed.leftMs) }, figures(tall), Modifier.align(Alignment.CenterHorizontally))
+    if (timed != null) Wave(timed.leftMs.toFloat() / timed.totalMs)
+    // Con la voce accesa le ripetizioni hanno un ritmo: l'onda si accorcia di una alla volta.
+    if (rep != null) Wave(1 - rep.toFloat() / r.total, beat = (e.dose as Dose.Reps).secondsPerRep * 1000)
     Note(e.breathing, Modifier.align(Alignment.CenterHorizontally), TextAlign.Center)
 }
 
@@ -261,7 +268,8 @@ private fun Wave(left: Float, thick: Dp = 8.dp, beat: Int = 200) {
     val shown by animateFloatAsState(left, tween(beat, easing = LinearEasing), label = "tempo")
     val stroke = with(LocalDensity.current) { Stroke(thick.toPx(), cap = StrokeCap.Round) }
     val ink = LocalContentColor.current
-    LinearWavyProgressIndicator({ shown }, Modifier.fillMaxWidth().height(thick * 2.4f), ink, ink.copy(alpha = 0.2f), stroke, stroke, gapSize = thick)
+    // Cambia a ogni fotogramma: dichiarato a TalkBack lo terrebbe occupato, e Pausa e Ferma non si raggiungerebbero più. Il numero dice già la stessa cosa.
+    LinearWavyProgressIndicator({ shown }, Modifier.fillMaxWidth().height(thick * 2.4f).clearAndSetSemantics { }, ink, ink.copy(alpha = 0.2f), stroke, stroke, gapSize = thick)
 }
 
 @Composable
@@ -271,10 +279,10 @@ private fun Resting(model: AppModel, r: SessionRunner, s: SessionState) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically) {
         Box(Modifier.size(104.dp), Alignment.Center) {
             Box(Modifier.fillMaxSize().rotate(turn).clip(MaterialShapes.Cookie12Sided.toShape()).background(MaterialTheme.colorScheme.secondaryContainer))
-            Text(clock(left), style = figures(32), color = MaterialTheme.colorScheme.onSecondaryContainer)
+            Text(clock(left), style = figures(32.dp), maxLines = 1, softWrap = false, color = MaterialTheme.colorScheme.onSecondaryContainer)
         }
         Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
-            Text("Recupero", style = MaterialTheme.typography.headlineSmallEmphasized)
+            Text("Recupero", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.headlineSmallEmphasized)
             Note(if (s.set > 1) "Poi la serie ${s.set} di ${r.item.sets}" else "Poi ${r.item.exercise.name}, ${r.item.exercise.dose.label(s.target, true)}")
         }
     }
@@ -318,7 +326,7 @@ private fun Hold(model: AppModel, r: SessionRunner, s: SessionState) {
         Column(Modifier.fillMaxSize().background(colors.errorContainer).statusBarsPadding().navigationBarsPadding().padding(24.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(20.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
                 Text("Fermati e siediti", Modifier.semantics { liveRegion = LiveRegionMode.Assertive; heading() }, style = MaterialTheme.typography.headlineLargeEmphasized, textAlign = TextAlign.Center)
-                Box(Modifier.size(232.dp).clip(MaterialShapes.Heart.toShape()).background(colors.error), Alignment.Center) { Text(bpm?.toString() ?: "–", style = figures(72), color = colors.onError) }
+                Box(Modifier.size(232.dp).clip(MaterialShapes.Heart.toShape()).background(colors.error), Alignment.Center) { Text(bpm?.toString() ?: "–", style = figures(72.dp), maxLines = 1, color = colors.onError) }
                 Text("Hai superato il limite di $limit battiti. Respira lento, senza trattenere il fiato.", textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
                 Text(when {
                     s.last -> if (ready) "Il battito è sceso. Era l'ultima serie." else "Era l'ultima serie: resta seduto finché il battito scende."
@@ -332,7 +340,7 @@ private fun Hold(model: AppModel, r: SessionRunner, s: SessionState) {
             BigButton(if (s.last) "Vedi il riepilogo" else "Riprendi", Modifier.fillMaxWidth(), Segni.Avvia, 72.dp, ready, ButtonDefaults.buttonColors(colors.error, colors.onError)) { model.act { it.resume(model.now) } }
             Row {
                 TextButton({ model.askSymptom = true }) { Text("Non sto bene", color = colors.onErrorContainer) }
-                if (!s.last) TextButton({ model.act { it.end() } }) { Text("Basta per oggi", color = colors.onErrorContainer) }
+                if (!s.last) TextButton({ model.act { it.end(model.now) } }) { Text("Basta per oggi", color = colors.onErrorContainer) }
             }
         }
     }

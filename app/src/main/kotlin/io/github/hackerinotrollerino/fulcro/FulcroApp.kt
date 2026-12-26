@@ -52,6 +52,8 @@ class FulcroApp : Application() {
             // Dopo un aggiornamento o un riavvio l'orologio aspetta la giornata di oggi.
             runCatching { WaterNudges.changed(this, diary.data) }.onFailure { Log.e("Fulcro", "Acqua non aggiornata", it) }
             runCatching { SkinNudges.changed(this, diary.data) }.onFailure { Log.e("Fulcro", "Avvisi della pelle non aggiornati", it) }
+            // Da quando gli avvisi dell'acqua sono accesi: serve a capire se nessuno risponde da giorni.
+            scope.launch { if (diary.data.water.on && diary.data.water.since == null) diary.update { it.copy(water = it.water.copy(since = LocalDate.now())) } }
             // Android dimentica gli eventi dopo qualche giorno: si copiano ogni volta che si può.
             scope.launch { collectScroll() }
         }
@@ -71,6 +73,16 @@ class FulcroApp : Application() {
         val since = System.currentTimeMillis() - 48 * 3_600_000L
         val drinks = diary.data.drinks.takeLastWhile { it.at > since }
         scope.launch { runCatching { withContext(Dispatchers.IO) { health.writeWater(drinks) } }.onFailure { Log.w("Fulcro", "Acqua non scritta in Connessione Salute", it) } }
+    }
+
+    /** Toglie da Connessione Salute una bevuta cancellata, o che era solo supposta. */
+    fun eraseWater(at: Long) {
+        if (health.available) scope.launch { runCatching { withContext(Dispatchers.IO) { health.eraseWater(at) } }.onFailure { Log.w("Fulcro", "Bevuta non tolta da Connessione Salute", it) } }
+    }
+
+    /** Toglie da Connessione Salute una sessione cancellata. */
+    fun eraseSession(startedAt: Long) {
+        if (health.available) scope.launch { runCatching { withContext(Dispatchers.IO) { health.erase(startedAt) } }.onFailure { Log.w("Fulcro", "Sessione non tolta da Connessione Salute", it) } }
     }
 
     /** Scrive in Connessione Salute le sessioni che ancora mancano. Se non riesce ci riprova alla prossima apertura. */

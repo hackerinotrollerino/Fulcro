@@ -28,6 +28,12 @@ class WaterTest {
     private val soft = Catalog.all.first { it.effort == Effort.LEGGERO }.id
     private val hard = Catalog.all.first { it.effort == Effort.INTENSO }.id
 
+    private fun WaterPlan.next(now: Long, ring: Long, later: Long, zone: ZoneId) = next(now, Ring(ring, later), zone)
+    private fun WaterPlan.wake(now: Long, ring: Long, later: Long, zone: ZoneId) = wake(now, Ring(ring, later), zone)
+    private fun WaterPlan.due(now: Long, ring: Long, later: Long, zone: ZoneId) = due(now, Ring(ring, later), zone)
+    private fun WaterPlan.missed(now: Long, ring: Long, later: Long, zone: ZoneId) = missed(now, Ring(ring, later), zone)
+    private fun WaterPlan.silent(now: Long, ring: Long, later: Long, zone: ZoneId) = silent(now, Ring(ring, later), zone)
+
     // ---- Quanto
 
     @Test fun `il punto di partenza segue sesso e peso`() {
@@ -126,7 +132,7 @@ class WaterTest {
         val auto = plan(man.copy(water = man.water.copy(auto = true)))
         val ring = at(10)
         assertTrue(manual.missed(ring + 1, ring, 0, rome)); assertNull(manual.silent(at(11), ring, 0, rome))
-        assertNull("prima si aspetta", auto.silent(ring + 60_000, ring, 0, rome)); assertEquals(Drink(ring, 250), auto.silent(at(10, 20), ring, 0, rome))
+        assertNull("prima si aspetta", auto.silent(ring + 60_000, ring, 0, rome)); assertEquals(Drink(ring, 250, auto = true), auto.silent(at(10, 20), ring, 0, rome))
         assertNull("ha detto più tardi", auto.silent(at(10, 25), ring, ring + WaterPlan.LATER, rome)); assertNull("ieri", auto.silent(at(9), at(20, 0, day.minusDays(1)), 0, rome))
         assertEquals("il prossimo avviso non cambia quando la bevuta si segna", auto.next(at(10, 1), ring, 0, rome), auto.plus(listOf(Drink(ring, 250))).next(at(10, 21), ring, 0, rome))
         assertEquals("la sveglia suona anche per segnarla", at(10, 20) to auto.next(at(10, 1), ring, 0, rome), auto.wake(at(10, 1), ring, 0, rome) to manual.plus(listOf(Drink(ring, 250))).wake(at(10, 1), ring, 0, rome))
@@ -157,15 +163,15 @@ class WaterTest {
     /** Una giornata simulata: a ogni avviso si beve oppure no. Torna gli avvisi dati. */
     private fun live(d: AppData, drinks: (Int) -> Boolean): Pair<List<LocalDateTime>, AppData> {
         var data = d
-        var ring = 0L
+        var ring = Ring()
         var now = at(6)
         val rings = mutableListOf<LocalDateTime>()
         while (true) {
-            val next = plan(data).next(now, ring, 0, rome)!!
+            val next = plan(data).next(now, ring, rome)!!
             if (Water.date(next, rome) != day) return rings to data
             assertTrue("gli avvisi vanno sempre avanti", next >= now)
             now = next
-            ring = next
+            ring = plan(data).rung(next, ring, true, rome)
             rings += time(next)!!
             if (drinks(rings.size)) data = data.drink(now + 60_000, data.water.glass, rome).also { now += 60_000 }
             assertTrue(rings.size < 40)
@@ -183,11 +189,55 @@ class WaterTest {
         }
     }
 
+    private fun gaps(rings: List<LocalDateTime>) = rings.zipWithNext { a, b -> java.time.Duration.between(a, b).toMinutes() }
+
     @Test fun `chi ignora gli avvisi non viene assillato`() {
-        val (rings, _) = live(man) { false }
-        assertTrue("$rings", rings.zipWithNext { a, b -> java.time.Duration.between(a, b).toMinutes() }.all { it >= 60 })
-        assertTrue("${rings.size}", rings.size <= 12)
-        assertTrue("mai dopo l'ultima ora", rings.all { it <= day.atTime(21, 30) })
+        for (goal in listOf(1400, 1650, 2150, 3000)) {
+            val (rings, _) = live(man.copy(water = man.water.copy(goal = goal))) { false }
+            val (answered, _) = live(man.copy(water = man.water.copy(goal = goal))) { true }
+            assertEquals("due come sempre, uno dopo tre ore almeno, e l'ultimo della sera: $rings", 4, rings.size)
+            assertTrue("$rings", gaps(rings).drop(1).all { it >= 180 } && gaps(rings).first() >= 60)
+            assertTrue("mai più di chi risponde", rings.size <= answered.size)
+            assertTrue("l'ultimo è quello della sera, e mai dopo l'ultima ora", rings.last() in day.atTime(21, 0)..day.atTime(21, 30))
+        }
+        val (tired, _) = live(man) { it <= 3 }
+        assertTrue("dopo due senza risposta si allarga: $tired", tired.size <= 7 && gaps(tired).takeLast(2).all { it >= 120 })
+        val (back, _) = live(man) { it != 2 && it != 3 }
+        assertTrue("chi ricomincia a rispondere ritrova il ritmo di sempre: $back", back.size >= 7)
+    }
+
+    @Test fun `dopo tre giorni senza segnare niente bastano due avvisi`() {
+        val since = man.copy(water = man.water.copy(since = day))
+        /** Gli avvisi di un giorno in cui non si tocca niente. */
+        fun rings(d: AppData, date: LocalDate): List<LocalDateTime> {
+            var ring = Ring(); var now = at(5, 0, date); val all = mutableListOf<LocalDateTime>()
+            while (true) {
+                now = Water.plan(d, date, rome).next(now, ring, rome)!!
+                if (Water.date(now, rome) != date) return all
+                ring = Water.plan(d, date, rome).rung(now, ring, true, rome); all += time(now)!!; now += 1000
+            }
+        }
+        assertEquals(listOf(4, 4, 4) + List(25) { 2 }, (0L until 28L).map { rings(since, day.plusDays(it)).size })
+        val late = day.plusDays(9)
+        assertEquals("uno quando ti svegli e uno a metà giornata", listOf(8, 14), rings(since, late).map { it.hour })
+        assertEquals("un bicchiere segnato e si ricomincia", 4, rings(since.drink(at(9, 0, late), 250, rome), late.plusDays(1)).size)
+        val today = Water.plan(since, late, rome); assertTrue(today.rare)
+        assertTrue("anche se il telefono non lo sa ancora", today.plus(listOf(Drink(at(15, 0, late), 250)), rome).next(at(15, 1, late), Ring(at(14, 45, late), row = 2), rome)!! < at(19, 0, late))
+        assertTrue("senza sapere da quando gli avvisi sono accesi non si conta", !Water.plan(man, late, rome).rare)
+        assertEquals("al terzo giorno si chiede", listOf(false, false, true, true), (0L..3L).map { Water.ask(since, day.plusDays(it), rome) })
+        assertFalse("una volta sola", Water.ask(since.copy(hidden = setOf(Water.ASK)), late, rome)); assertFalse(Water.ask(since.copy(water = since.water.copy(auto = true)), late, rome))
+        assertFalse("chi segna non c'entra", Water.ask(since.drink(at(9, 0, late), 250, rome), late.plusDays(1), rome))
+    }
+
+    @Test fun `un avviso mai comparso non vale come bevuto`() {
+        val auto = plan(man.copy(water = man.water.copy(auto = true)))
+        val hidden = Ring(at(10), seen = false)
+        assertNull(auto.silent(at(10, 30), hidden, rome)); assertNotNull(auto.silent(at(10, 30), hidden.copy(seen = true), rome))
+        assertEquals("e nei conti del prossimo il bicchiere manca ancora", plan(man).next(at(10, 1), hidden, rome), auto.next(at(10, 1), hidden, rome))
+        assertEquals("la sveglia per segnarla non serve", auto.next(at(10, 1), hidden, rome), auto.wake(at(10, 1), hidden, rome))
+        val there = Ring(at(10))
+        assertEquals("quello comparso sull'altro lo segna l'altro", auto.next(at(10, 25), there, rome), auto.wake(at(10, 25), there, rome, here = false))
+        assertEquals("già segnato lì vicino: niente da segnare, e la sveglia non gira a vuoto", null to true, auto.plus(listOf(Drink(at(9, 50), 250)), rome).let { it.silent(at(10, 25), there, rome) to (it.wake(at(10, 25), there, rome)!! > at(10, 30)) })
     }
 
     @Test fun `raggiunto l'obiettivo si tace fino a domani`() {
@@ -292,6 +342,55 @@ class WaterTest {
     @Test fun `segnare due volte la stessa bevuta non la raddoppia`() {
         val d = man.drink(at(9), 250, rome).drink(at(9), 250, rome).drink(at(8), 150, rome)
         assertEquals(listOf(150, 250), d.drinks.map { it.ml }); assertEquals(listOf(150), d.undrink(at(9)).drinks.map { it.ml })
+    }
+
+    @Test fun `telefono e orologio danno per bevuto lo stesso bicchiere una volta sola`() {
+        val guess = Drink(at(10), 250, auto = true)
+        val d = man.drink(guess, rome)
+        assertEquals("due sveglie a pochi secondi", d, d.receive(listOf(guess.copy(at = at(10) + 7_000)), rome))
+        assertEquals("quello segnato a mano vince", man.drink(at(10, 5), 330, rome).drinks, man.drink(at(10, 5), 330, rome).drink(guess, rome).drinks)
+        assertEquals("al polso ha risposto, e qui non si sapeva", listOf(Drink(at(10, 5), 330)), d.receive(listOf(Drink(at(10, 5), 330)), rome).drinks)
+        assertEquals("un bicchiere vero segnato dopo si aggiunge", 500, Water.drunk(d.drink(at(10, 25), 250, rome), day, rome)); assertEquals(500, Water.drunk(d.receive(listOf(Drink(at(10, 25), 250)), rome), day, rome))
+        assertEquals("un'ora dopo è un altro bicchiere", 500, Water.drunk(d.drink(guess.copy(at = at(11)), rome), day, rome))
+        assertEquals(d.drinks, plan(d).plus(listOf(guess.copy(at = at(10) + 7_000)), rome).drinks); assertEquals(emptyList<Drink>(), plan(d).lacks(listOf(guess, guess.copy(at = at(10) + 7_000)), rome))
+        // Una giornata intera lontani, senza toccare niente: ognuno segna i suoi, e quando si ritrovano il totale è quello di uno solo.
+        fun alone(late: Long): AppData {
+            var own = man.copy(water = man.water.copy(auto = true)); var ring = Ring(); var now = at(6)
+            while (true) {
+                now = plan(own).wake(now, ring, rome)!! + late
+                if (Water.date(now, rome) != day) return own
+                plan(own).silent(now, ring, rome)?.let { own = own.drink(it, rome) }
+                if (plan(own).due(now, ring, rome)) ring = plan(own).rung(now, ring, true, rome)
+                now += 1000
+            }
+        }
+        val phone = alone(0); val watch = alone(4_000)
+        assertEquals(2000 to 2000, Water.drunk(phone, day, rome) to Water.drunk(watch, day, rome)); assertEquals(2000, Water.drunk(phone.receive(watch.drinks, rome), day, rome))
+    }
+
+    @Test fun `una bevuta data per fatta si riconosce anche in viaggio, e i telefoni di prima la leggono lo stesso`() {
+        val guess = Drink(at(10), 250, auto = true)
+        assertEquals(guess, Wire.decodeDrink(Wire.path(guess), Wire.encode(guess))); assertEquals(guess.copy(auto = false), Wire.decodeDrink(Wire.path(guess.copy(auto = false)), Wire.encode(guess)))
+        assertTrue(Wire.path(guess).startsWith(Wire.BEVUTO + "/") && Wire.path(guess).substringAfterLast('/').toLong() == guess.at)
+        assertEquals(man.drink(guess, rome), AppData.fromJson(man.drink(guess, rome).toJson()))
+    }
+
+    @Test fun `un avviso già dato dall'altro non si ripete`() {
+        val phone = Ring(at(12, 39), row = 2)
+        val watch = Ring(at(10), later = at(10, 30), row = 1)
+        val p = plan(man)
+        assertTrue("prima dava lo stesso avviso un quarto d'ora dopo", p.next(at(12, 54), watch, rome)!! <= at(12, 54) && p.next(at(12, 54), watch.merge(phone), rome)!! >= at(13, 39))
+        assertEquals(watch.merge(phone), phone.merge(watch)); assertEquals(phone.at to 2, watch.merge(phone).let { it.at to it.row }); assertEquals(phone, phone.merge(phone))
+        assertEquals("anche il rinvio", at(13, 15), p.next(at(12, 54), watch.merge(phone.copy(later = at(13, 15))), rome))
+        assertEquals(phone, Wire.decodeRing(Wire.encode(phone))); assertNull(Wire.decodeRing("boh".encodeToByteArray())); assertNull(Wire.decodeRing(Wire.encode(Ring())))
+        assertEquals(p.copy(ring = phone), Wire.decodeWater(Wire.encode(p.copy(ring = phone)))); assertEquals("da un telefono non aggiornato", Ring(), Wire.decodeWater(Wire.encode(p))!!.ring)
+        assertEquals("l'orologio di sistema è tornato indietro", Ring(), phone.sane(at(9))); assertEquals("pochi secondi di scarto no", phone, phone.sane(phone.at - 5_000))
+    }
+
+    @Test fun `il sudore è arrotondato come l'obiettivo`() {
+        assertEquals(listOf(0, 50, 100, 100, 150), listOf(20, 30, 92, 124, 126).map(Water::about))
+        val d = man.trained(hard, 30); val p = plan(d).copy(sweat = 92)
+        assertTrue(p.call(at(18, 35), rome).text, "circa 100 ml" in p.call(at(18, 35), rome).text)
     }
 
     @Test fun `i dati si salvano, si rileggono e i valori assurdi restano fuori`() {

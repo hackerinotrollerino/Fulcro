@@ -55,6 +55,10 @@ android {
         compose = true
         buildConfig = true
     }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all { test -> providers.gradleProperty("fulcro.schermate").orNull?.let { test.systemProperty("fulcro.schermate", it) } }
+    }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
     dependenciesInfo {
         includeInApk = false
@@ -90,4 +94,11 @@ dependencies {
     implementation("com.google.android.gms:play-services-wearable:20.0.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.11.0")
+
+    // Le schermate del polso provate senza orologio, con schermi e caratteri di ogni misura.
+    testImplementation(platform("androidx.compose:compose-bom:2026.09.00"))
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

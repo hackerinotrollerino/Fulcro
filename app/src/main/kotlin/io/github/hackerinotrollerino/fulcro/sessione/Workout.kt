@@ -176,7 +176,7 @@ class Workout(private val diary: Diary, private val out: Outside, private val cl
         val r = runner ?: return
         if (r.state.phase != Phase.FINE) {
             // Senza passare da act: chi chiude perché sta male non deve sentirsi dire "ottimo lavoro".
-            r.end()
+            r.end(clock.now())
             finish(r)
         }
         sync(true)
@@ -223,6 +223,12 @@ class Workout(private val diary: Diary, private val out: Outside, private val cl
         }
     }
 
+    /** Il tasto che manda avanti, da qualunque parte arrivi. Un secondo tocco subito dopo il primo cadrebbe sulla fase nuova, che sta nello stesso punto: non vale. */
+    fun forward(action: (SessionRunner) -> Unit) {
+        now = clock.now()
+        act { if (it.ready(now)) action(it) }
+    }
+
     /** I battiti letti al polso, ognuno con la sua età in millisecondi, dal più vecchio. */
     fun beats(beats: List<Pair<Int, Long>>) {
         val at = clock.now()
@@ -256,7 +262,7 @@ class Workout(private val diary: Diary, private val out: Outside, private val cl
                 act { it.abortSet(now); it.pause(now) }
                 if (runner != null) askSymptom = true
             }
-            Command.AVANTI -> act {
+            Command.AVANTI -> forward {
                 if (it.state.pausedAt != null) it.unpause(now) else when (it.state.phase) {
                     Phase.PRONTO -> it.start(now)
                     Phase.SERIE -> it.stopSet(now)

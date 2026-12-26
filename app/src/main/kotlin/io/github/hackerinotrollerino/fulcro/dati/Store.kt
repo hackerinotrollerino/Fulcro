@@ -43,6 +43,8 @@ class Store(private val folder: File) {
         if (beats.isNotEmpty()) write(File(traces, "$startedAt.json"), Json.encodeToString(samples, beats))
     }
 
+    @Synchronized fun dropTrace(startedAt: Long) { File(traces, "$startedAt.json").delete() }
+
     @Synchronized fun trace(startedAt: Long): List<HeartSample> =
         runCatching { Json.decodeFromString(samples, File(traces, "$startedAt.json").readText()) }.getOrDefault(emptyList())
 

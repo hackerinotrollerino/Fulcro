@@ -1,17 +1,13 @@
 package io.github.hackerinotrollerino.fulcro.wear
 
 import android.Manifest
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
-import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -20,10 +16,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -79,9 +77,14 @@ fun WatchTheme(content: @Composable () -> Unit) = MaterialTheme(dynamicColorSche
 private fun WaterRing(progress: () -> Float, modifier: Modifier = Modifier) =
     CircularProgressIndicator(progress, modifier.padding(3.dp), startAngle = 308f, endAngle = 232f, strokeWidth = 8.dp)
 
+/** Dentro uno spazio di misura fissa il testo non può crescere quanto vuole: oltre [max] volte finirebbe tagliato. */
+@Composable
+internal fun Capped(max: Float, content: @Composable () -> Unit) =
+    CompositionLocalProvider(LocalDensity provides LocalDensity.current.let { Density(it.density, minOf(it.fontScale, max)) }, content = content)
+
 /** Quanto hai bevuto, grande, e di quanto. È già grande per tutti: ingrandita ancora coprirebbe il resto. */
 @Composable
-private fun Amount(drunk: Int, goal: Int) = CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1f)) {
+private fun Amount(drunk: Int, goal: Int) = Capped(1f) {
     Column(Modifier.semantics(mergeDescendants = true) { contentDescription = "Hai bevuto ${Water.litres(drunk)} di ${Water.amount(goal)}" }, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(Water.litres(drunk), fontSize = 44.sp, lineHeight = 46.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         Text("di ${Water.litres(goal)} L", color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, style = MaterialTheme.typography.titleMedium)
@@ -102,65 +105,73 @@ fun WaterToday(tall: Dp) {
     val today = remember(now) { LocalDate.now() }
     val drunk = p.drunk(today)
     val goal = p.goal(today)
+    Today(p, now, drunk, goal, tall) { WaterWatch.drink(p.glass) }
+}
+
+@Composable
+internal fun Today(p: WaterPlan, now: Long, drunk: Int, goal: Int, tall: Dp, onDrink: () -> Unit) {
     val shown by animateFloatAsState((drunk.toFloat() / goal).coerceIn(0f, 1f), tween(900), label = "acqua")
+    val tight = tight()
     Box(Modifier.fillMaxWidth()) {
         WaterRing({ shown }, Modifier.fillMaxWidth().aspectRatio(1f))
-        Column(Modifier.fillMaxWidth().heightIn(min = tall).padding(horizontal = 26.dp, vertical = 28.dp), Arrangement.spacedBy(6.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxWidth().heightIn(min = tall).padding(horizontal = if (tight) 22.dp else 26.dp, vertical = if (tight) 22.dp else 28.dp), Arrangement.spacedBy(if (tight) 3.dp else 6.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
             Amount(drunk, goal)
-            Text(p.mood(now), Modifier.padding(horizontal = 6.dp), color = if (p.tooFast(now)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onBackground, textAlign = TextAlign.Center, maxLines = 2, style = MaterialTheme.typography.bodyMedium)
-            Drank(p.glass)
+            // Su uno schermo piccolo o con il testo ingrandito servono tre righe: la frase finisce con quanto manca.
+            Capped(1.1f) { Text(p.mood(now), color = if (p.tooFast(now)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onBackground, textAlign = TextAlign.Center, maxLines = 3, style = MaterialTheme.typography.bodyMedium) }
+            Drank(p.glass, onDrink)
         }
     }
 }
 
 @Composable
-private fun Drank(ml: Int) {
+private fun Drank(ml: Int, onDrink: () -> Unit) {
     val haptic = LocalHapticFeedback.current
-    val log = { WaterWatch.drink(ml); haptic.performHapticFeedback(HapticFeedbackType.Confirm) }
-    // Con i caratteri ingranditi due righe finirebbero sopra l'anello.
-    if (LocalDensity.current.fontScale > 1.1f) return Button(log, Modifier.semantics { contentDescription = "Ho bevuto ${Water.amount(ml)}" }) { Text("+$ml ml", maxLines = 1) }
+    val log = { onDrink(); haptic.performHapticFeedback(HapticFeedbackType.Confirm) }
+    // Con i caratteri ingranditi, o su uno schermo piccolo, due righe finirebbero sopra l'anello.
+    if (tight()) return Button(log, Modifier.height(38.dp).semantics { contentDescription = "Ho bevuto ${Water.amount(ml)}" }) { Text("+$ml ml", maxLines = 1) }
     Button(log, icon = { Icon(painterResource(R.drawable.ic_acqua), null, Modifier.size(ButtonDefaults.IconSize)) }, secondaryLabel = { Text(Water.amount(ml), maxLines = 1) }) { Text("Ho bevuto", maxLines = 1) }
 }
 
-/** Il resto dell'acqua, scorrendo: permessi mancanti, altre quantità, prossimo avviso e quello che l'orologio ha visto oggi. */
+/**
+ * Il resto dell'acqua, scorrendo: permessi mancanti, altre quantità, prossimo avviso e quello che l'orologio ha visto oggi.
+ * [calm]: si può chiedere da soli; [closed]: i permessi che Android non chiede più, per cui si va nelle impostazioni ([onSettings], vero per quelle delle notifiche).
+ */
 @Composable
-fun WaterMore() {
+fun WaterMore(calm: Boolean, closed: Set<String>, onAsk: () -> Unit, onSettings: (Boolean) -> Unit) {
     val plan by WaterWatch.plan.collectAsStateWithLifecycle()
     val move by Body.move.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    fun counted() = context.checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED
+    fun has(permission: String) = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+    fun counted() = has(Manifest.permission.ACTIVITY_RECOGNITION)
     var allowed by remember { mutableStateOf(WaterWatch.allowed()) }
     var counts by remember { mutableStateOf(counted()) }
     LifecycleResumeEffect(Unit) { allowed = WaterWatch.allowed(); counts = counted(); onPauseOrDispose { } }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        allowed = WaterWatch.allowed()
-        counts = counted()
-        WaterWatch.launch { }
-        // Se Android non lo chiede più, la strada è quella delle impostazioni.
-        if (!allowed && !(context as Activity).shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))
-            runCatching { context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) }
-    }
-    val request = { ask.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.ACTIVITY_RECOGNITION)) }
     // La prima volta che c'è una giornata si chiede da soli: il tasto qui sotto resta per chi ci ripensa.
-    LaunchedEffect(plan != null) { if (plan != null && (!allowed || !counts) && WaterWatch.firstAsk()) request() }
+    LaunchedEffect(plan != null, calm) { if (plan != null && calm && (!allowed || !counts) && WaterWatch.firstAsk()) onAsk() }
     if (!allowed || !counts) {
         Text(if (!allowed) "Per ricordarti di bere serve il permesso delle notifiche." else "Con passi e calorie l'obiettivo segue la tua giornata.", textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
-        Button(request) { Text(if (!allowed) "Permetti avvisi" else "Conta i passi") }
+        // Se Android non lo chiede più, o le notifiche sono state spente a mano, la strada è quella delle impostazioni.
+        val stuck = if (!allowed) has(Manifest.permission.POST_NOTIFICATIONS) || Manifest.permission.POST_NOTIFICATIONS in closed else Manifest.permission.ACTIVITY_RECOGNITION in closed
+        Button({ if (stuck) onSettings(!allowed) else onAsk() }) { Text(if (stuck) "Apri le impostazioni" else if (!allowed) "Permetti avvisi" else "Conta i passi") }
     }
     val p = plan ?: return
     val placed by WaterWatch.placed.collectAsStateWithLifecycle()
     if (placed == false) Beside()
     val haptic = LocalHapticFeedback.current
     Text("Un'altra quantità, in ml", textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        for (ml in listOf(150, 330, 500, 250).filter { it != p.glass }.take(3).sorted()) CompactButton({ WaterWatch.drink(ml); haptic.performHapticFeedback(HapticFeedbackType.Confirm) },
-            Modifier.semantics { contentDescription = "Segna ${Water.amount(ml)}" }, colors = ButtonDefaults.filledTonalButtonColors()) { Text("$ml") }
-    }
+    Doses(p.glass) { WaterWatch.drink(it); haptic.performHapticFeedback(HapticFeedbackType.Confirm) }
     val quiet = listOfNotNull(
         if (!p.on) "Avvisi spenti dal telefono" else WaterWatch.upcoming()?.let { "Prossimo avviso alle ${hour(it)}" },
         move?.takeIf { it.date == LocalDate.now() }?.let { m -> listOfNotNull(m.steps?.let { "${number(it)} passi" }, m.kcal?.let { "${number(it)} kcal" }).joinToString(", ").ifEmpty { null } },
     )
     if (quiet.isNotEmpty()) Text(quiet.joinToString("\n"), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** Le altre quantità, una accanto all'altra: si dividono lo spazio, e il numero resta su una riga anche sullo schermo più piccolo. */
+@Composable
+internal fun Doses(glass: Int, onDrink: (Int) -> Unit) = Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    for (ml in listOf(150, 330, 500, 250).filter { it != glass }.take(3).sorted()) CompactButton({ onDrink(ml) }, Modifier.weight(1f).semantics { contentDescription = "Segna ${Water.amount(ml)}" },
+        colors = ButtonDefaults.filledTonalButtonColors(), contentPadding = PaddingValues(horizontal = 4.dp)) { Text("$ml", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, maxLines = 1, softWrap = false) }
 }
 
 /** Come mettere il riquadro accanto al quadrante. Sparisce da sé appena c'è. */

@@ -39,7 +39,7 @@ data class SessionRecord(
     val hrAvg: Int? = null,
     /** Secondi di esercizio fatti davvero. Manca nelle sessioni più vecchie. */
     val worked: Int? = null,
-    /** Millisecondi passati fuori dall'app con la sessione in sospeso. */
+    /** Millisecondi in cui non ci si stava allenando: sessione in sospeso, in pausa, o ferma a lungo prima di una serie. */
     val away: Long = 0,
     /** Ancora da scrivere in Connessione Salute. */
     val unsent: Boolean = false,
@@ -72,7 +72,8 @@ class Reading(val data: AppData, val lost: Int)
 data class AppData(
     val version: Int = VERSION,
     val limits: Limits = Limits(),
-    val gear: Set<Gear> = Gear.entries.toSet(),
+    /** Quello che c'è in casa. Finché non lo dice l'utente si conta solo su quello che c'è ovunque. */
+    val gear: Set<Gear> = Gear.HOME,
     val minutes: Int = 25,
     val test: Map<Area, Int> = emptyMap(),
     val testDate: LocalDate? = null,
@@ -121,7 +122,7 @@ data class AppData(
         health.filter { it.date > today.minusDays(28) }.mapNotNull { it.restingHr?.toDouble() }.medianOrNull()?.toInt()
 
     fun readiness(today: LocalDate): Readiness {
-        val unwell = symptoms.any { !it.symptom.serious && it.date >= today.minusDays(1) }
+        val unwell = symptoms.any { !it.symptom.serious && it.date in today.minusDays(1)..today }
         return if (unwell) Readiness(ReadinessLevel.RECUPERO, listOf("Non stavi bene: oggi solo movimento leggero.")) else Readiness.of(health, today, feelings[today])
     }
 
@@ -131,7 +132,7 @@ data class AppData(
     fun needs(today: LocalDate) = Analysis.needs(history, today, restingHr(today), test)
 
     fun plan(today: LocalDate): Plan =
-        Planner.plan(today, minutes, limits, readiness(today), history, symptoms, needs(today), gear, test, avoided, swaps?.takeIf { it.date == today }?.map.orEmpty())
+        Planner.plan(today, minutes, limits, readiness(today), history, symptoms, needs(today), gear, test, avoided, swaps?.takeIf { it.date == today }?.map.orEmpty(), legs(today)?.name)
 
     /** Con cosa si può cambiare [item]: al massimo tre, il più adatto per primo. */
     fun alternatives(plan: Plan.Session, item: PlannedExercise, today: LocalDate): List<Exercise> =
@@ -152,6 +153,19 @@ data class AppData(
         // Le serie più vecchie dicono solo il giorno: con due sessioni non si può sapere di quale fossero.
         if (sessions.count { it.date == s.date } == 1) history.filter { it.date == s.date && it.session == null } else emptyList()
     }
+
+    /** Toglie una sessione e le sue serie: Salute, progressi e acqua si rifanno da soli, perché vengono tutti dal diario. */
+    fun without(s: SessionRecord): AppData = setsOf(s).toSet().let { gone -> copy(sessions = sessions.filter { it.startedAt != s.startedAt }, history = history.filter { it !in gone }) }
+
+    /** Rimette una sessione tolta per sbaglio, con le sue [sets], al posto di prima. */
+    fun with(s: SessionRecord, sets: List<SetRecord>): AppData {
+        if (sessions.any { it.startedAt == s.startedAt }) return this
+        val at = history.indexOfFirst { it.date > s.date || it.date == s.date && (it.session ?: 0) > s.startedAt }.let { if (it < 0) history.size else it }
+        return copy(sessions = (sessions + s).sortedBy { it.startedAt }, history = history.take(at) + sets + history.drop(at))
+    }
+
+    /** Toglie un malessere segnato per sbaglio. */
+    fun without(s: SymptomRecord): AppData = copy(symptoms = symptoms - s)
 
     /** Cosa c'è dentro, in una frase: si legge prima di sostituire i dati con una copia. */
     fun contents(today: LocalDate): String {

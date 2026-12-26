@@ -1,6 +1,9 @@
 package io.github.hackerinotrollerino.fulcro
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -35,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.core.content.ContextCompat
 import io.github.hackerinotrollerino.fulcro.avvisi.Nudges
 import io.github.hackerinotrollerino.fulcro.core.Catalog
 import io.github.hackerinotrollerino.fulcro.core.Exercise
@@ -111,15 +115,20 @@ class MainActivity : ComponentActivity() {
         intent.getIntExtra(Nudges.MINUTES, 0).takeIf { it in 5..90 }?.let(model.workout::start)
     }
 
+    /** Con l'app aperta a mezzanotte, o cambiando fuso, comincia un altro giorno: senza questo Oggi resterebbe a ieri. */
+    private val dayChange = object : BroadcastReceiver() { override fun onReceive(context: Context, intent: Intent) = model.refresh() }
+
     override fun onStart() {
         super.onStart()
         Updater.visible = true
+        ContextCompat.registerReceiver(this, dayChange, IntentFilter(Intent.ACTION_DATE_CHANGED).apply { addAction(Intent.ACTION_TIMEZONE_CHANGED); addAction(Intent.ACTION_TIME_CHANGED) }, ContextCompat.RECEIVER_NOT_EXPORTED)
         model.refresh()
     }
 
     override fun onStop() {
         super.onStop()
         Updater.visible = false
+        unregisterReceiver(dayChange)
         // Fuori dall'app è il momento buono per aggiornarsi: non si interrompe niente.
         if (!isChangingConfigurations) CoroutineScope(Dispatchers.Default).launch { Updater.installIfIdle(applicationContext) }
     }
@@ -134,6 +143,9 @@ class MainActivity : ComponentActivity() {
         const val ACQUA = "acqua"
         /** Apre la cura della pelle. */
         const val PELLE = "pelle"
+        /** Per Android due tocchi che cambiano solo negli extra sono lo stesso tocco, e l'ultimo scritto vince: l'azione li tiene distinti. */
+        const val APRI_ACQUA = "fulcro.APRI_ACQUA"
+        const val APRI_PELLE = "fulcro.APRI_PELLE"
         /** Dalla scorciatoia sull'icona: segna un bicchiere. */
         private const val BEVUTO = "bevuto"
     }

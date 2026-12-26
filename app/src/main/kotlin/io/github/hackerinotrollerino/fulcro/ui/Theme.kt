@@ -14,6 +14,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
@@ -21,6 +22,8 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -56,6 +59,20 @@ private val type = Typography().run {
 
 /** Cifre grandi: quelle della sessione si leggono a due metri, con il telefono a terra. */
 fun figures(size: Int) = TextStyle(fontFamily = Titoli, fontWeight = FontWeight.Bold, fontSize = size.sp, lineHeight = size.sp, letterSpacing = (-0.02 * size).sp, fontFeatureSettings = "tnum")
+
+/** Le stesse cifre dentro una forma di misura fissa: non seguono il testo ingrandito di Android, perché la forma non può crescere con loro. */
+@Composable
+fun figures(size: Dp): TextStyle = with(LocalDensity.current) { size.toSp() }.let { figures(1).copy(fontSize = it, lineHeight = it, letterSpacing = (-0.02).em) }
+
+/** Lo schermo resta acceso finché questa schermata è aperta: mentre ci si allena il telefono sta a terra e nessuno lo tocca. */
+@Composable
+fun KeepAwake() {
+    val view = LocalView.current
+    DisposableEffect(Unit) {
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
+    }
+}
 
 /** Stile dei Pixel: Material 3 Expressive con i colori presi dallo sfondo del telefono. */
 @Composable

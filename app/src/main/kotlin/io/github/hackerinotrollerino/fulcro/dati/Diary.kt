@@ -61,6 +61,23 @@ class Diary(
         update { it.copy(history = history, sessions = it.sessions + record.copy(heart = emptyList())) }
     }
 
+    /** Una sessione tolta, con il suo battito e le sue serie: basta per rimetterla dov'era. */
+    class Erased(val session: SessionRecord, val sets: List<SetRecord>)
+
+    /** Cancella una sessione e tutto quello che le appartiene, subito: il ripensamento vive solo in memoria. */
+    suspend fun erase(s: SessionRecord): Erased {
+        val out = Erased(s.copy(heart = trace(s.startedAt)), data.setsOf(s))
+        update { it.without(s) }
+        write { store.dropTrace(s.startedAt) }
+        return out
+    }
+
+    fun unerase(e: Erased) {
+        write { store.saveTrace(e.session.startedAt, e.session.heart) }
+        // Da Connessione Salute è già stata tolta: va riscritta.
+        update { it.with(e.session.copy(heart = emptyList(), unsent = true), e.sets) }
+    }
+
     fun keep(session: SavedSession?) = write { store.saveSession(session) }
     fun session(): SavedSession? = store.session()
 

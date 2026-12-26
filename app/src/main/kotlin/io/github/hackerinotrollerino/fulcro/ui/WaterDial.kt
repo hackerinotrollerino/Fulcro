@@ -130,14 +130,14 @@ fun WaterDial(share: Float, size: Dp, label: String, modifier: Modifier = Modifi
     }
 }
 
-/** L'acqua di oggi con i litri scritti dentro. Quella piccola dice solo il numero. */
+/** L'acqua di oggi con i litri scritti dentro. Quella piccola dice solo il numero. La forma ha una misura fissa, e i numeri la seguono. */
 @Composable
 fun DrunkDial(drunk: Int, goal: Int, size: Dp, modifier: Modifier = Modifier, lively: Boolean = false) =
     WaterDial(drunk.toFloat() / goal, size, "Bevuti ${Water.amount(drunk)} su ${Water.amount(goal)}", modifier, lively) {
-        if (size < 100.dp) Text(Water.litres(drunk), style = figures((size.value * 0.27f).roundToInt()))
+        if (size < 100.dp) Text(Water.litres(drunk), style = figures(size * 0.27f), maxLines = 1, softWrap = false)
         else Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(Water.litres(drunk), style = figures((size.value * 0.26f).roundToInt()))
-            Text("di ${Water.amount(goal)}", style = MaterialTheme.typography.titleMediumEmphasized)
+            Text(Water.litres(drunk), style = figures(size * 0.26f), maxLines = 1, softWrap = false)
+            Text("di ${Water.amount(goal)}", style = MaterialTheme.typography.titleMediumEmphasized.copy(fontSize = figures(size * 0.07f).fontSize), maxLines = 1, softWrap = false)
         }
     }
 

@@ -121,7 +121,7 @@ class SessionTest {
             return r
         }
         assertTrue(play { r, _, now -> r.finishSet(now) }.summary(300_000).completed)
-        assertFalse("chiusa dopo due serie", play { r, i, now -> r.finishSet(now); if (i == 1) r.end() }.summary(300_000).completed)
+        assertFalse("chiusa dopo due serie", play { r, i, now -> r.finishSet(now); if (i == 1) r.end(now) }.summary(300_000).completed)
         assertFalse("un esercizio saltato", play { r, i, now -> if (i == 2) r.skipExercise(now) else r.finishSet(now) }.summary(300_000).completed)
         assertFalse("una serie interrotta", play { r, i, now -> if (i == 0) r.abortSet(now) else r.finishSet(now) }.summary(300_000).completed)
         assertEquals(2 * 14 * 4 + 60 + 40, play { r, _, now -> r.finishSet(now) }.summary(300_000).worked)
@@ -141,7 +141,7 @@ class SessionTest {
         assertEquals(7, saved.before); assertEquals(90_000L, saved.savedAt); assertEquals("squat", saved.items.first().id)
         val back = SessionRunner.restore(saved, 690_000)!!
         assertEquals(r.records, back.records); assertEquals(Phase.PRONTO, back.state.phase); assertEquals(2, back.state.set); assertNull(back.state.bpm)
-        back.start(700_000); back.finishSet(760_000); back.end()
+        back.start(700_000); back.finishSet(760_000); back.end(760_000)
         val sum = back.summary(760_000)
         assertEquals(0L, sum.startedAt); assertEquals("i dieci minuti fuori non contano", 600_000L, sum.away); assertEquals(2, sum.minutes)
         assertEquals(1, saved.closed().heart.size); assertEquals(90_000L, saved.closed().endedAt); assertFalse(saved.closed().completed)
@@ -153,6 +153,75 @@ class SessionTest {
         val r = runner(); r.start(0); r.heart(0, 140); r.heart(3_000, 140)
         val back = SessionRunner.restore(r.save(0), 30_000)!!
         assertEquals(Phase.FERMO, back.state.phase); assertFalse(back.canResume(30_000)); assertTrue(back.canResume(190_000))
+    }
+
+    @Test fun `il tempo in pausa non è allenamento`() {
+        val r = runner(); r.start(0); r.finishSet(60_000)
+        r.pause(70_000); r.unpause(70_000 + 20 * 60_000L)
+        r.skipRest(1_290_000); r.start(1_290_000); r.finishSet(1_350_000)
+        // Chi mette in pausa e poi chiude non passa mai da "Riprendi".
+        r.pause(1_360_000); r.end(2_560_000)
+        val sum = r.summary(2_560_000)
+        assertEquals(40 * 60_000L, sum.away); assertEquals(2, sum.minutes); assertFalse(sum.counts)
+        val quick = runner(); quick.start(0); quick.pause(30_000); quick.unpause(90_000); quick.finishSet(120_000); quick.end(120_000)
+        assertEquals("una pausa sola si conta una volta sola", 60_000L, quick.summary(120_000).away)
+        for (out in listOf<(SessionRunner, Long) -> Unit>({ x, t -> x.skipRest(t) }, { x, t -> x.skipExercise(t) }, { x, t -> x.end(t) })) {
+            val x = runner(); x.start(0); x.finishSet(10_000); x.pause(20_000); out(x, 620_000)
+            assertEquals("qualunque sia il modo di uscirne", 600_000L, x.also { it.end(620_000) }.summary(620_000).away)
+        }
+    }
+
+    @Test fun `aspettare a lungo prima di una serie non allunga la sessione`() {
+        val r = runner(); r.start(100_000); r.finishSet(160_000); r.skipRest(200_000)
+        r.start(200_000 + 40 * 60_000L); r.finishSet(2_660_000); r.end(2_660_000)
+        assertEquals("due minuti si possono aspettare, il resto è una pausa", 38 * 60_000L, r.summary(2_660_000).away)
+        val both = runner(); both.pause(60_000); both.unpause(660_000); both.start(700_000); both.end(700_000)
+        assertEquals("la pausa durante l'attesa non si conta due volte", 600_000L, both.summary(700_000).away)
+        val left = runner(); left.end(600_000); assertEquals("anche chi chiude senza cominciare", 480_000L, left.summary(600_000).away)
+    }
+
+    @Test fun `il tempo in pausa resta anche se Android chiude l'app`() {
+        val r = runner(); r.start(0); r.finishSet(60_000); r.pause(70_000); r.unpause(670_000)
+        val saved = r.save(0); assertEquals(670_000L, saved.savedAt); assertEquals("un minuto e dieci di allenamento", 1, saved.closed().minutes)
+        val back = SessionRunner.restore(saved, 1_670_000)!!; back.end(1_690_000)
+        assertEquals("dieci minuti di pausa e mille secondi fuori", 1_600_000L, back.summary(1_690_000).away)
+        val paused = runner(); paused.start(0); paused.finishSet(60_000); paused.pause(70_000)
+        val again = SessionRunner.restore(paused.save(0), 670_000)!!; again.end(670_000)
+        assertEquals("messa da parte in pausa", 600_000L, again.summary(670_000).away)
+    }
+
+    @Test fun `correggere la faccina rimette recupero e ripetizioni com'erano`() {
+        val r = runner(); r.start(0); r.finishSet(40_000)
+        r.rate(17); assertEquals(12 to 90_000L, r.state.target to r.state.restMs)
+        r.rate(9); assertEquals(14 to 60_000L, r.state.target to r.state.restMs)
+        repeat(3) { r.rate(17); r.rate(11) }; r.rate(17)
+        assertEquals("avanti e indietro non si accumula", 12 to 90_000L, r.state.target to r.state.restMs)
+        r.tick(130_000); assertEquals(Phase.PRONTO, r.state.phase); r.rate(11); assertEquals("anche a recupero finito", 14, r.state.target)
+        r.rate(17); r.start(130_000); r.finishSet(170_000); r.rate(9)
+        assertEquals("il voto di prima non torna sulla serie dopo", listOf(17, 9) to 60, r.records.map { it.rpe } to r.state.target)
+        val skipped = runner(); skipped.start(0); skipped.finishSet(40_000); skipped.rate(17); skipped.skipExercise(50_000); skipped.rate(9)
+        assertEquals("un altro esercizio tiene il suo obiettivo", 60, skipped.state.target)
+    }
+
+    @Test fun `un secondo tocco subito dopo un cambio di fase non vale`() {
+        val r = runner(); assertFalse("appena aperta", r.ready(300)); assertTrue(r.ready(700))
+        r.start(1_000); assertFalse(r.ready(1_250)); assertTrue(r.ready(1_700))
+        r.finishSet(40_000); assertFalse(r.ready(40_100)); r.tick(100_000); assertFalse("anche quando il recupero finisce da solo", r.ready(100_200))
+        r.start(101_000); r.pause(110_000); r.unpause(120_000); assertFalse("ripresa la serie, il secondo tocco la chiuderebbe", r.ready(120_300)); assertTrue(r.ready(121_000))
+        val timed = runner(); timed.skipExercise(0); timed.start(1_000); assertTrue("mettersi in posizione non blocca il tasto", timed.ready(2_000))
+    }
+
+    @Test fun `una sessione tolta sparisce con le sue serie, e si può rimettere`() {
+        fun set(at: Long, day: LocalDate = today) = SetRecord("squat", day, 10, 10, session = at)
+        fun session(at: Long, day: LocalDate = today) = SessionRecord(day, at, at + 600_000, true)
+        val d = AppData(sessions = listOf(session(1), session(5), session(9, today.plusDays(1))), history = listOf(set(1), set(5), set(5), set(9, today.plusDays(1))))
+        val less = d.without(d.sessions[1])
+        assertEquals(listOf(1L, 9L) to listOf(1L, 9L), less.sessions.map { it.startedAt } to less.history.map { it.session })
+        assertEquals(d, less.with(d.sessions[1], d.setsOf(d.sessions[1]))); assertEquals("due volte no", d, d.with(d.sessions[1], d.history))
+        val old = AppData(sessions = listOf(session(1)), history = listOf(SetRecord("squat", today, 10, 10), SetRecord("squat", today.minusDays(1), 10, 10)))
+        assertEquals("le serie di una volta sanno solo il giorno", listOf(today.minusDays(1)), old.without(old.sessions.single()).history.map { it.date })
+        assertEquals(old, old.without(old.sessions.single()).with(old.sessions.single(), old.setsOf(old.sessions.single())).let { it.copy(history = it.history.sortedByDescending { r -> r.date }) })
+        val ill = SymptomRecord(today, Symptom.CAPOGIRO); assertTrue(d.copy(symptoms = listOf(ill)).without(ill).symptoms.isEmpty())
     }
 
     @Test fun `si accorge di essere stata dimenticata`() {

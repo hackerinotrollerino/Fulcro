@@ -23,7 +23,15 @@ enum class Area(val label: String, val short: String) {
 }
 
 enum class Gear(val label: String) {
-    TAPPETINO("Tappetino"), SEDIA("Sedia stabile"), TAVOLO("Tavolo robusto"), MURO("Muro"), ELASTICO("Elastico"),
+    TAPPETINO("Tappetino"), SEDIA("Sedia stabile"), TAVOLO("Tavolo robusto"), MURO("Muro"), ELASTICO("Elastico");
+
+    /** Come lo si dice quando manca. */
+    val missing get() = when (this) { TAPPETINO -> "Non ho il tappetino"; SEDIA -> "Non ho una sedia stabile"; TAVOLO -> "Non ho un tavolo robusto"; MURO -> "Non ho un muro libero"; ELASTICO -> "Non ho l'elastico" }
+
+    companion object {
+        /** Quello che si trova in ogni casa. */
+        val HOME = setOf(MURO, SEDIA, TAPPETINO)
+    }
 }
 
 enum class Effort(val label: String) { LEGGERO("Leggero"), MODERATO("Moderato"), IMPEGNATIVO("Impegnativo"), INTENSO("Intenso") }

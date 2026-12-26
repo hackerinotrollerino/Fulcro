@@ -5,10 +5,14 @@ import io.github.hackerinotrollerino.fulcro.core.HeartSample
 import io.github.hackerinotrollerino.fulcro.core.SessionRecord
 import io.github.hackerinotrollerino.fulcro.core.SetRecord
 import io.github.hackerinotrollerino.fulcro.dati.Copies
+import io.github.hackerinotrollerino.fulcro.dati.Diary
 import io.github.hackerinotrollerino.fulcro.dati.Store
 import java.io.File
 import java.time.LocalDate
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -60,6 +64,17 @@ class StoreTest {
         val back = store.undo()
         assertEquals(data.history, back.history); assertEquals(35, back.minutes); assertEquals(beats, store.trace(7)); assertTrue(store.trace(99).isEmpty())
         assertNull(store.undoable); assertEquals(back, Store(folder.root).load())
+    }
+
+    @Test fun `una sessione tolta si porta via serie e battito, e si può rimettere`() = runBlocking {
+        val other = SessionRecord(day.minusDays(1), 3, 1_000_003, true)
+        store.save(data.copy(history = listOf(SetRecord("plank", day.minusDays(1), 30, 30)) + data.history, sessions = listOf(other) + data.sessions)); store.saveTrace(7, beats)
+        val diary = Diary(store, CoroutineScope(Dispatchers.Unconfined))
+        val before = diary.data
+        val gone = diary.erase(diary.data.sessions.last())
+        assertEquals(listOf(other), Store(folder.root).load().sessions); assertEquals(listOf("plank"), diary.data.history.map { it.exerciseId }); assertTrue(store.trace(7).isEmpty())
+        diary.unerase(gone)
+        assertEquals(before.history, diary.data.history); assertEquals(listOf(3L, 7L), diary.data.sessions.map { it.startedAt }); assertEquals(beats, store.trace(7))
     }
 
     @Test fun `chi legge non incrocia chi scrive`() {

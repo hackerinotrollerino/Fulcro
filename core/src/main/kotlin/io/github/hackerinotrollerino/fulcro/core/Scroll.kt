@@ -149,10 +149,14 @@ object Scroll {
 
     /** Da un'ora prima di quando ti addormenti di solito, fino all'alba. */
     fun night(d: AppData, now: LocalDateTime): Boolean {
-        val from = (Water.usual(d, now.toLocalDate()) { it.bed }?.let { it + 24 * 60 - 60 } ?: (22 * 60 + 30)).coerceIn(NIGHT)
-        val minute = now.hour * 60 + now.minute
-        return (if (minute < DAWN) minute + 24 * 60 else minute) >= from
+        return late(now) >= (bed(d, now) - 60).coerceIn(NIGHT)
     }
+
+    /** Quando ti addormenti di solito, in minuti dalla mezzanotte prima: può passare le 24 ore. */
+    private fun bed(d: AppData, now: LocalDateTime) = Water.usual(d, now.toLocalDate()) { it.bed }?.let { it + 24 * 60 } ?: (23 * 60 + 30)
+
+    /** I minuti dalla mezzanotte; dopo mezzanotte, finché non è l'alba, è ancora la sera di prima. */
+    private fun late(now: LocalDateTime) = (now.hour * 60 + now.minute).let { if (it < DAWN) it + 24 * 60 else it }
 
     /** Quanti secondi aspettare prima di poter entrare. */
     fun wait(d: AppData, now: LocalDateTime): Int {
@@ -181,10 +185,10 @@ object Scroll {
 
     /** Cosa fare al posto di scorrere: prima quello che oggi manca davvero, a rotazione perché non diventi carta da parati. */
     fun instead(d: AppData, now: LocalDateTime, zone: ZoneId = ZoneId.systemDefault()): Instead {
-        if (night(d, now)) return Instead(InsteadKind.DORMI, "Posa il telefono e dormi", "Manca poco a quando ti addormenti di solito.")
+        if (night(d, now)) return Instead(InsteadKind.DORMI, "Posa il telefono e dormi", if (late(now) < bed(d, now)) "Manca poco a quando ti addormenti di solito." else "A quest'ora di solito dormi già.")
         val today = now.toLocalDate()
         val list = buildList {
-            val trained = d.sessions.any { it.date == today && it.counts }
+            val trained = Vitality.of(d, today).doneToday
             if (!trained && now.toLocalTime() in TRAIN && d.symptoms.none { it.date >= today.minusDays(1) } && d.plan(today) is Plan.Session)
                 add(Instead(InsteadKind.ALLENATI, "${Reminders.SHORT_MINUTES} minuti di allenamento", "Bastano per salvare la giornata."))
             val water = Water.plan(d, today, zone)

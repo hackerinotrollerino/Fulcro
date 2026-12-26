@@ -42,8 +42,8 @@ class WaterWidget : AppWidgetProvider() {
                 setTextViewText(R.id.obiettivo, if (drunk >= goal) "obiettivo raggiunto" else "di ${Water.amount(goal)}")
                 setContentDescription(R.id.aggiungi, "Segna ${Water.amount(plan.glass)}")
                 setOnClickPendingIntent(R.id.aggiungi, WaterNudges.drunk(context, 4, plan.glass))
-                setOnClickPendingIntent(android.R.id.background, PendingIntent.getActivity(context, 10,
-                    Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP).putExtra(MainActivity.ACQUA, true), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+                setOnClickPendingIntent(android.R.id.background, PendingIntent.getActivity(context, 11,
+                    Intent(context, MainActivity::class.java).setAction(MainActivity.APRI_ACQUA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP).putExtra(MainActivity.ACQUA, true), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
             }
         }
 

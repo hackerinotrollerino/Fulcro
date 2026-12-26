@@ -146,18 +146,19 @@ class VitalityTest {
 
     @Test
     fun `una giornata di mobilità, anche lunga, vale meno di una di forza`() {
-        for (level in listOf(null, 20, 90)) for (minutes in listOf(25, 35, 45)) {
-            var d = AppData(minutes = minutes, test = level?.let { l -> Area.entries.associateWith { l } } ?: emptyMap())
+        for (gear in listOf(Gear.entries.toSet(), Gear.HOME)) for (level in listOf(null, 20, 90)) for (minutes in listOf(25, 35, 45)) {
+            var d = AppData(minutes = minutes, gear = gear, test = level?.let { l -> Area.entries.associateWith { l } } ?: emptyMap())
             val shares = mapOf(true to mutableListOf<Double>(), false to mutableListOf())
             for (i in 0L until 42L) {
                 val day = start.plusDays(i)
                 val plan = d.plan(day) as Plan.Session
                 val work = Work.of(plan)
                 if (i > 3) shares.getValue(plan.policy.strength) += work.share
-                if (!plan.policy.strength) assertTrue("$level $minutes $day ${work.share}", work.load < Load.DURA)
+                // Con i soli attrezzi di casa le sessioni lunghe hanno meno esercizi leggeri fra cui scegliere: lì conta la media.
+                if (!plan.policy.strength && gear != Gear.HOME) assertTrue("$level $minutes $day ${work.share}", work.load < Load.DURA)
                 d = d.copy(history = d.history + plan.items.flatMap { p -> List(p.sets) { SetRecord(p.exercise.id, day, p.target, p.target, 13) } })
             }
-            assertTrue("$level $minutes", shares.getValue(true).average() > 1.25 * shares.getValue(false).average())
+            assertTrue("$gear $level $minutes", shares.getValue(true).average() > 1.25 * shares.getValue(false).average())
         }
     }
 
@@ -182,6 +183,34 @@ class VitalityTest {
         assertEquals(high - 2 - 4, of("xxx.......", cleared).value)
         val tired = data("xxx..").copy(feelings = mapOf(start.plusDays(3) to 1))
         assertEquals(Kind.FERMO, of("xxx..", tired).days.last().kind)
+    }
+
+    @Test
+    fun `un malessere di oggi non riscrive i giorni passati`() {
+        val before = data("xx..x....x.")
+        val after = before.copy(symptoms = listOf(SymptomRecord(start.plusDays(10), Symptom.NAUSEA)))
+        fun story(d: AppData) = of("xx..x....x.", d).let { v -> Triple(v.value, v.run, v.days.map { it.date to it.kind }) }
+        assertEquals(story(before), story(after))
+        assertEquals("oggi e domani invece si sta fermi", listOf(false, true, true, false), (9L..12L).map { after.stopped(start.plusDays(it)) })
+    }
+
+    private fun activity(day: LocalDate, minutes: Int, rpe: Int = 15) = day.atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli().let { Activity(it, it + minutes * 60_000L, rpe, "Corsa") }
+
+    @Test
+    fun `anche la corsa di un'altra app vale come allenamento`() {
+        val today = start.plusDays(3)
+        val d = data("xx..")
+        val ran = d.copy(activities = listOf(activity(today.minusDays(1), 60), activity(today, 60)))
+        val v = Vitality.of(ran, today)
+        assertTrue(v.doneToday && v.run == 4 && v.value > Vitality.of(d, today).value)
+        assertEquals("un'ora di corsa è una giornata dura", Load.DURA, ran.work(today).load)
+        assertNull("il promemoria tace", Reminders.message(ran, today, NudgeKind.PROMEMORIA)); assertNull(Reminders.message(ran, today, NudgeKind.SECONDO))
+        for (short in listOf(activity(today, 15), activity(today, 25, rpe = 9))) assertFalse("troppo poco per chiudere la giornata", Vitality.of(d.copy(activities = listOf(short)), today).doneToday)
+        assertEquals(Load.LEGGERA, d.copy(activities = listOf(activity(today, 45, rpe = 9))).work(today).load)
+        assertEquals("la stessa corsa raccontata da due app", ran.work(today).points, ran.copy(activities = ran.activities + activity(today, 58)).work(today).points, 0.001)
+        // La sessione di Fulcro vista anche dall'orologio non si conta due volte.
+        val own = data("x"); val seen = own.sessions.single().let { Activity(it.startedAt, it.endedAt, 12, "Allenamento") }
+        assertEquals(own.work(start).points, own.copy(activities = listOf(seen)).work(start).points, 0.001)
     }
 
     @Test

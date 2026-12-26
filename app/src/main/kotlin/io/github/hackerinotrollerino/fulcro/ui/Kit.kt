@@ -81,6 +81,7 @@ import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -95,6 +96,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -269,7 +271,10 @@ fun <T> Choice(options: List<T>, selected: T?, label: (T) -> String, onPick: (T)
                     options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
                     else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
                 },
-                colors = ToggleButtonDefaults.colors(containerColor = trough), contentPadding = PaddingValues(4.dp)) { content(option) }
+                colors = ToggleButtonDefaults.colors(containerColor = trough), contentPadding = PaddingValues(4.dp)) {
+                // Il tasto dice già la sua risposta per intero: il testo dentro, per chi ascolta, sarebbe una ripetizione.
+                Box(Modifier.clearAndSetSemantics { }, Alignment.Center) { content(option) }
+            }
         }
     }
 
@@ -317,8 +322,12 @@ fun Figure(value: String, label: String, tint: Tint, modifier: Modifier = Modifi
     }
 }
 
+/** Un testo su una riga che si riduce quanto basta per restare intero: un numero tagliato sembra un altro numero. Il minimo non segue il testo ingrandito, altrimenti non ci starebbe lo stesso. */
 @Composable
-private fun Fitted(text: String, style: TextStyle) = Text(text, style = style, maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(8.sp, style.fontSize, 0.5.sp))
+fun Fitted(text: String, style: TextStyle, modifier: Modifier = Modifier, color: Color = Color.Unspecified, align: TextAlign? = null) {
+    val least = with(LocalDensity.current) { 8.dp.toSp() }
+    Text(text, modifier, color, style = style, maxLines = 1, softWrap = false, textAlign = align, autoSize = TextAutoSize.StepBased(if (least < style.fontSize) least else style.fontSize, style.fontSize, 0.5.sp))
+}
 
 /** La settimana da lunedì a domenica: i giorni allenati diventano un biscotto pieno. */
 @Composable
@@ -383,18 +392,24 @@ fun NumberDialog(title: String, note: String, unit: String, range: IntRange, cur
 @Composable
 fun covered(top: Dp, bottom: Dp): PaddingValues = PaddingValues(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + top, bottom = bottom)
 
+/** Quanto è alta la parte del pannello che si vede senza scorrere: chi ha una cosa sola da dire a due metri di distanza ci si adatta. */
+val LocalRoom = compositionLocalOf { Dp.Infinity }
+
 /**
  * Palco 3D sopra e pannello sotto; con il telefono in orizzontale, fianco a fianco.
- * Le altezze sono fisse, così il palco non cambia misura quando cambia il contenuto.
+ * Le altezze sono fisse, così il palco non cambia misura quando cambia il contenuto. [low]: quanto lasciare al palco quando la finestra è bassa, per esempio a schermo diviso.
  */
 @Composable
 fun StagePane(
-    share: Float, color: Color, ink: Color, stage: @Composable BoxScope.() -> Unit, footer: (@Composable ColumnScope.() -> Unit)? = null, body: @Composable ColumnScope.() -> Unit,
+    share: Float, color: Color, ink: Color, stage: @Composable BoxScope.() -> Unit, footer: (@Composable ColumnScope.() -> Unit)? = null, low: Dp? = null, body: @Composable ColumnScope.() -> Unit,
 ) = BoxWithConstraints(Modifier.fillMaxSize().background(color)) {
     val panel: @Composable (Modifier) -> Unit = { m ->
         CompositionLocalProvider(LocalContentColor provides ink) {
             Column(m) {
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Margine, vertical = 20.dp), Arrangement.spacedBy(16.dp), content = body)
+                BoxWithConstraints(Modifier.weight(1f)) {
+                    val room = maxHeight - 40.dp
+                    CompositionLocalProvider(LocalRoom provides room) { Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = Margine, vertical = 20.dp), Arrangement.spacedBy(16.dp), content = body) }
+                }
                 if (footer != null) Column(Modifier.padding(start = Margine, end = Margine, bottom = 12.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally, footer)
             }
         }
@@ -404,7 +419,7 @@ fun StagePane(
         Box(Modifier.weight(1f).fillMaxHeight()) { stage() }
         panel(Modifier.weight(1f).fillMaxHeight().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.End)))
     } else {
-        val top = maxHeight * share
+        val top = if (low != null && maxHeight < 520.dp) low else maxHeight * share
         Box(Modifier.fillMaxWidth().height(top + 32.dp)) { stage() }
         panel(Modifier.padding(top = top).fillMaxSize().clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)).background(color).navigationBarsPadding())
     }

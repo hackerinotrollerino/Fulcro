@@ -67,7 +67,8 @@ class SessionService : Service() {
 
     companion object {
         private const val TAG = "Fulcro"
-        private const val ID = 9
+        /** Diverso da tutti gli altri avvisi dell'app: con lo stesso numero la sessione cancellerebbe quello dell'acqua. */
+        private const val ID = 12
         private const val CHANNEL = "sessione"
         private const val NEXT = "fulcro.AVANTI"
         private const val PAUSE = "fulcro.PAUSA"

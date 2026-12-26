@@ -35,7 +35,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.health.connect.client.PermissionController
 import io.github.hackerinotrollerino.fulcro.AppModel
 import io.github.hackerinotrollerino.fulcro.BuildConfig
 import io.github.hackerinotrollerino.fulcro.DataUseActivity
@@ -45,6 +44,7 @@ import io.github.hackerinotrollerino.fulcro.core.Gear
 import io.github.hackerinotrollerino.fulcro.core.Limits
 import io.github.hackerinotrollerino.fulcro.core.Reading
 import io.github.hackerinotrollerino.fulcro.core.Symptom
+import io.github.hackerinotrollerino.fulcro.core.SymptomRecord
 import io.github.hackerinotrollerino.fulcro.dati.Health
 import io.github.hackerinotrollerino.fulcro.updates.UpdateState
 import io.github.hackerinotrollerino.fulcro.updates.Updater
@@ -54,14 +54,12 @@ import kotlinx.coroutines.launch
 
 private val heartRange = Limits.HEART
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProfileScreen(model: AppModel, padding: PaddingValues, onTest: () -> Unit) {
     val d = model.data
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var message by remember { mutableStateOf<String?>(null) }
-    val askHealth = rememberAsk(PermissionController.createRequestPermissionResultContract()) { scope.launch { model.syncHealth() } }
+    val askHealth = askForHealth(model)
     val export = rememberAsk(ActivityResultContracts.CreateDocument("application/json")) { uri -> uri?.let { model.export(it) { m -> message = m } } }
     /** La copia scelta, letta ma non ancora messa al posto dei dati. */
     var pending by remember { mutableStateOf<Reading?>(null) }
@@ -71,6 +69,8 @@ fun ProfileScreen(model: AppModel, padding: PaddingValues, onTest: () -> Unit) {
     val folder = rememberAsk(ActivityResultContracts.OpenDocumentTree()) { uri -> uri?.let(model::copyTo) }
     var reporting by remember { mutableStateOf(false) }
     var told by remember { mutableStateOf<Symptom?>(null) }
+    /** Un malessere segnato forse per sbaglio, prima di toglierlo. */
+    var mistaken by remember { mutableStateOf<SymptomRecord?>(null) }
     var heart by remember { mutableStateOf(false) }
 
     Page("Profilo", padding) {
@@ -92,15 +92,7 @@ fun ProfileScreen(model: AppModel, padding: PaddingValues, onTest: () -> Unit) {
         item { ReminderGroup(model) }
         item {
             Group("Cosa hai in casa") {
-                block {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (g in Gear.entries) {
-                            val on = g in d.gear
-                            FilterChip(on, { model.update { it.copy(gear = if (on) it.gear - g else it.gear + g) } }, { Text(g.label) }, shape = CircleShape,
-                                leadingIcon = if (on) ({ Icon(Segni.Fatto, null, Modifier.size(18.dp)) }) else null)
-                        }
-                    }
-                }
+                block { GearChips(model) }
             }
         }
         if (d.avoided.isNotEmpty()) item {
@@ -116,11 +108,12 @@ fun ProfileScreen(model: AppModel, padding: PaddingValues, onTest: () -> Unit) {
                     !model.healthAvailable -> "Non disponibile su questo telefono."
                     linked -> "Collegata. Legge sonno, battito, peso e movimento. Scrive le sessioni e quello che bevi."
                     else -> "Legge sonno, battito, peso e movimento per dosare sessione e acqua. Scrive allenamenti e bevute."
-                }, Segni.Sonno, Tint.THREE) { if (model.healthAvailable) { if (linked) Icon(Segni.Fatto, "Collegata", tint = MaterialTheme.colorScheme.primary) else SmallButton("Collega") { askHealth(Health.PERMISSIONS) } } }
+                }, Segni.Sonno, Tint.THREE) { if (model.healthAvailable) { if (linked) Icon(Segni.Fatto, "Collegata", tint = MaterialTheme.colorScheme.primary) else SmallButton("Collega", onClick = askHealth) } }
                 row("Orologio", model.watchName?.let { "$it, collegato" } ?: "Nessun orologio con Fulcro raggiungibile.", Segni.Orologio, Tint.ONE) {
                     if (model.watchName == null) SmallButton("Cerca", onClick = model::refresh) else Icon(Segni.Fatto, "Collegato", tint = MaterialTheme.colorScheme.primary)
                 }
                 row("Segnala un malessere", "La sessione si adatta.", Segni.Malessere, Tint.ALERT, { reporting = true })
+                for (s in d.symptoms.filter { it.date > model.today.minusDays(30) }.takeLast(5).asReversed()) row(s.symptom.label, "Segnalato il ${s.date.format(shortDay)}.", Segni.Settimana, Tint.TWO) { SmallButton("Togli") { mistaken = s } }
             }
         }
         item {
@@ -164,6 +157,21 @@ fun ProfileScreen(model: AppModel, padding: PaddingValues, onTest: () -> Unit) {
     message?.let { AlertDialog({ message = null }, text = { Text(it) }, confirmButton = { TextButton({ message = null }) { Text("Ok") } }) }
     if (reporting) SymptomSheet("Cosa hai sentito?", { reporting = false }) { s -> reporting = false; told = s; model.report(s) }
     told?.let { Told(it) { told = null } }
+    mistaken?.let { s ->
+        AlertDialog({ mistaken = null }, title = { Text("L'hai segnato per sbaglio?") }, text = { Text("Togli «${s.symptom.label}» solo se non c'è mai stato: le sessioni torneranno come se niente fosse.") },
+            confirmButton = { TextButton({ mistaken = null; model.forgive(s) }) { Text("Sì, togli") } }, dismissButton = { TextButton({ mistaken = null }) { Text("Annulla") } })
+    }
+}
+
+/** I cinque attrezzi, da accendere e spegnere. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun GearChips(model: AppModel) = FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    for (g in Gear.entries) {
+        val on = g in model.data.gear
+        FilterChip(on, { model.update { it.copy(gear = if (on) it.gear - g else it.gear + g) } }, { Text(g.label) }, shape = CircleShape,
+            leadingIcon = if (on) ({ Icon(Segni.Fatto, null, Modifier.size(18.dp)) }) else null)
+    }
 }
 
 @Composable

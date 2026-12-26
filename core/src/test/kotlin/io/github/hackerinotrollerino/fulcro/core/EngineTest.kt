@@ -159,6 +159,52 @@ class EngineTest {
         assertTrue("$ids", "piegamenti" !in ids && "piegamenti_stretti" !in ids)
     }
 
+    @Test fun `chi sblocca una variante e non ci riesce torna a quella prima`() {
+        val e = Catalog.get("piegamenti"); val easier = e.easier!!
+        fun fail(ago: Long) = done(e.id, ago, 17, e.dose.min, 2)
+        val opened = listOf(done(easier, 20), done(easier, 18))
+        assertTrue(Planner.unlocked(e, opened, emptyMap())); assertFalse("troppo dura: averla sbloccata un mese fa non basta", Planner.unlocked(e, opened + fail(10), emptyMap()))
+        assertFalse("una volta sola non basta", Planner.unlocked(e, opened + fail(10) + done(easier, 7), strong))
+        assertTrue("due volte bene, e si riprova", Planner.unlocked(e, opened + fail(10) + done(easier, 7) + done(easier, 5), emptyMap()))
+        // Quindici flessioni sulle ginocchia ma solo due a terra: per otto mesi non deve restare bloccato su quelle a terra.
+        var d = AppData(gear = Gear.entries.toSet()); var tries = 0; val after = mutableListOf<String>()
+        for (i in 0L until 240L) {
+            val day = today.plusDays(i)
+            val plan = d.plan(day) as Plan.Session
+            d = d.copy(history = d.history + plan.items.flatMap { p ->
+                val floor = p.exercise.id == e.id || generateSequence(p.exercise.easier) { Catalog.get(it).easier }.any { it == e.id }
+                if (floor) tries++
+                if (tries > 0 && p.exercise.id == easier) after += p.exercise.id
+                List(p.sets) { if (floor) SetRecord(p.exercise.id, day, p.target, 2, 17) else SetRecord(p.exercise.id, day, p.target, p.target, 11) }
+            })
+        }
+        assertTrue("$tries tentativi a terra, ${after.size} volte sulle ginocchia dopo il primo", tries > 0 && after.size > tries)
+    }
+
+    @Test fun `appena installata non dà per scontati elastico e tavolo`() {
+        for (i in 0L until 14L) for (m in listOf(10, 25, 45)) {
+            val s = AppData(minutes = m).plan(today.plusDays(i)) as Plan.Session
+            assertTrue("${s.items.map { it.exercise.id }}", s.items.none { Gear.ELASTICO in it.exercise.gear || Gear.TAVOLO in it.exercise.gear })
+            assertTrue("$m: ${s.seconds / 60}", s.seconds >= m * 60 - 240)
+        }
+        assertEquals("chi aveva già detto cosa ha in casa non se ne accorge", Gear.entries.toSet(), AppData.fromJson(AppData(gear = Gear.entries.toSet()).toJson()).gear)
+    }
+
+    @Test fun `dopo una corsa la sessione lascia stare le gambe`() {
+        fun run(ago: Long, minutes: Int = 60, legs: Boolean = true) = today.minusDays(ago).atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            .let { Activity(it, it + minutes * 60_000L, 15, "Corsa", legs = legs) }
+        fun areas(d: AppData) = (d.plan(today) as Plan.Session).items.filter { it.block == Block.PRINCIPALE }.map { it.exercise.area }.toSet()
+        val d = AppData(minutes = 30, test = strong)
+        assertTrue(Area.GAMBE in areas(d) && Area.FIATO in areas(d))
+        for (ago in 0L..1L) {
+            val tired = d.copy(activities = listOf(run(ago)))
+            assertTrue("${areas(tired)}", areas(tired).none { it == Area.GAMBE || it == Area.FIATO } && Area.SPINTA in areas(tired) && Area.MOBILITA in areas(tired))
+            val plan = tired.plan(today) as Plan.Session
+            assertTrue(plan.policy.notes.any { "Corsa" in it }); assertTrue("riempie comunque il tempo: ${plan.seconds / 60}", plan.seconds >= 24 * 60)
+        }
+        for (other in listOf(run(2), run(1, minutes = 15), run(1, legs = false))) assertEquals(areas(d), areas(d.copy(activities = listOf(other))))
+    }
+
     @Test fun `un sintomo da chiarire blocca la sessione`() {
         val s = SymptomRecord(today.minusDays(3), Symptom.CAPOGIRO)
         assertTrue(Planner.plan(today, 30, Limits(), ready, emptyList(), listOf(s)) is Plan.Blocked)

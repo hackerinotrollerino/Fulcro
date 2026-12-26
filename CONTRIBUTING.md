@@ -4,7 +4,7 @@
 
 - **Il codice più recente** è in `main`: si parte sempre da lì.
 - **Che cosa c'è da fare** è nelle [issue aperte](https://github.com/hackerinotrollerino/Fulcro/issues): ognuna indica il punto del codice e la correzione proposta.
-- **In che ordine** lo dice la sezione 8 del [report dell'audit](docs/audit-0.10.0/Report.md). Prima di tutto: [#22](https://github.com/hackerinotrollerino/Fulcro/issues/22), [#29](https://github.com/hackerinotrollerino/Fulcro/issues/29), [#6](https://github.com/hackerinotrollerino/Fulcro/issues/6), [#7](https://github.com/hackerinotrollerino/Fulcro/issues/7), [#27](https://github.com/hackerinotrollerino/Fulcro/issues/27), [#15](https://github.com/hackerinotrollerino/Fulcro/issues/15).
+- **Da dove vengono** le correzioni dopo la 0.10.0 lo racconta il [report dell'audit](docs/audit-0.10.0/Report.md).
 
 ## Preparare il computer
 
@@ -13,7 +13,7 @@ Servono JDK 21 o successivo e l'SDK di Android con la piattaforma 37 (`compileSd
 ```bash
 git clone https://github.com/hackerinotrollerino/Fulcro.git
 cd Fulcro
-./gradlew :core:test :app:testDebugUnitTest         # test
+./gradlew :core:test :app:testDebugUnitTest :wear:testDebugUnitTest # test
 ./gradlew :app:assembleDebug :wear:assembleDebug    # app di prova per telefono e orologio
 ```
 
@@ -28,7 +28,7 @@ Il collegamento fra telefono e orologio si prova solo su dispositivi veri, con l
 1. Crea un ramo da `main`, per esempio `correzione-22`.
 2. Prima di inviare lancia gli stessi controlli di GitHub:
    ```bash
-   ./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :wear:lintDebug :updates:lintDebug
+   ./gradlew :core:test :app:testDebugUnitTest :wear:testDebugUnitTest :app:lintDebug :wear:lintDebug :updates:lintDebug
    ```
 3. Apri una PR verso `main` e scrivi `Closes #22` nella descrizione. GitHub chiude la issue da solo quando la modifica arriva in `main`.
 

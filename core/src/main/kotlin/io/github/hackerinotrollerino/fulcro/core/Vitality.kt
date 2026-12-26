@@ -2,6 +2,7 @@ package io.github.hackerinotrollerino.fulcro.core
 
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -9,6 +10,7 @@ import kotlin.math.roundToInt
 /**
  * La "salute" da 0 a 100: sale ogni giorno in cui ti alleni e scende poco alla volta quando salti.
  * Conta quanto lavori: una sessione dura vale più di una leggera (vedi [Work]). Le sessioni dello stesso giorno si sommano, fino a quanto vale una dura.
+ * Vale anche quello che fai altrove, se Connessione Salute lo racconta ([outside]).
  */
 class Vitality private constructor(val days: List<Day>, private val today: LocalDate, private val data: AppData) {
     enum class Kind { ALLENATO, RIPOSO, FERMO, SALTATO }
@@ -90,13 +92,14 @@ class Vitality private constructor(val days: List<Day>, private val today: Local
             memo?.takeIf { it.data === d && it.today == today }?.result ?: count(d, today).also { memo = Memo(d, today, it) }
 
         private fun count(d: AppData, today: LocalDate): Vitality {
-            val trained = d.sessions.filter { it.counts && it.date <= today }.map { it.date }.toSet()
+            val outside = d.outside().filterKeys { it <= today }
+            val trained = d.sessions.filter { it.counts && it.date <= today }.map { it.date }.toSet() + outside.keys
             val days = mutableListOf<Day>()
             var day = trained.minOrNull() ?: return Vitality(days, today, d)
             val sets = d.history.groupBy { it.date }
             while (day <= today) {
                 // La giornata di oggi si chiude solo allenandosi: prima di mezzanotte non si perde niente.
-                if (day < today || day in trained) d.stopped(day).let { off -> days += next(days, day, if (day in trained) Work.of(sets[day].orEmpty(), felt = !off) else null, off) }
+                if (day < today || day in trained) d.stopped(day).let { off -> days += next(days, day, if (day in trained) work(sets[day].orEmpty(), outside[day], felt = !off) else null, off) }
                 day = day.plusDays(1)
             }
             return Vitality(days, today, d)
@@ -105,7 +108,25 @@ class Vitality private constructor(val days: List<Day>, private val today: Local
 }
 
 /** Il lavoro fatto in un giorno. Se non era un giorno da spingere, averlo sentito duro non aggiunge valore. */
-fun AppData.work(day: LocalDate) = Work.of(history.filter { it.date == day }, felt = !stopped(day))
+fun AppData.work(day: LocalDate) = work(history.filter { it.date == day }, outside(day)[day], felt = !stopped(day))
+
+private fun work(sets: List<SetRecord>, outside: List<Sweat>?, felt: Boolean) =
+    Work(Work.of(sets, felt).points + outside.orEmpty().sumOf { Work.of(it.minutes, it.activity!!.rpe).points })
+
+/** Uno sforzo vero conta da venti minuti in su; una camminata o lo yoga da mezz'ora. */
+private const val TRAINING_MINUTES = 20
+private const val GENTLE_MINUTES = 30
+private const val GENTLE_RPE = 10
+
+/** Gli allenamenti fatti con altre app che bastano per la giornata, giorno per giorno. Quello che si sovrappone a una sessione di Fulcro non si conta due volte. [only]: un giorno solo. */
+fun AppData.outside(only: LocalDate? = null, zone: ZoneId = ZoneId.systemDefault()): Map<LocalDate, List<Sweat>> =
+    activities.map { Water.date(it.start, zone) }.distinct().filter { only == null || it == only }.associateWith { day ->
+        Water.sweat(this, day, zone).filter { s -> s.activity != null && s.minutes >= if (s.activity.rpe <= GENTLE_RPE) GENTLE_MINUTES else TRAINING_MINUTES }
+    }.filterValues { it.isNotEmpty() }
+
+/** L'uscita di ieri o di oggi che ha già fatto lavorare le gambe, se c'è stata. */
+fun AppData.legs(today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Activity? =
+    activities.lastOrNull { it.legs && it.rpe > GENTLE_RPE && it.end - it.start >= 30 * 60_000L && Water.date(it.start, zone) in today.minusDays(1)..today }
 
 /** Un giorno in cui non allenarsi era giusto: malessere, pausa per un sintomo, oppure recupero basso. */
 fun AppData.stopped(day: LocalDate): Boolean = symptoms.any { s ->
