@@ -112,6 +112,9 @@ data class AppData(
     val skinChecks: List<SkinCheck> = emptyList(),
     /** Shampoo, rasature e il resto che non si fa ogni giorno, dal più vecchio. */
     val skinEvents: List<SkinEvent> = emptyList(),
+    val scroll: ScrollSettings = ScrollSettings(),
+    /** Il tempo su Instagram, giorno per giorno: Android ricorda solo gli ultimi. */
+    val scrolls: Map<LocalDate, ScrollDay> = emptyMap(),
 ) {
     /** Mediana recente del battito a riposo: serve per leggere la fatica. */
     fun restingHr(today: LocalDate): Int? =
@@ -189,6 +192,8 @@ data class AppData(
         skinDone = skinDone.filterValues { it.isNotEmpty() },
         skinChecks = skinChecks.sortedBy { it.date },
         skinEvents = skinEvents.sortedBy { it.date },
+        scroll = scroll.clean(),
+        scrolls = scrolls.mapValues { it.value.clean() },
     )
 
     fun toJson(): String = json.encodeToString(serializer(), this)
