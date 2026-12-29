@@ -13,6 +13,9 @@ App Android personale per allenarsi in casa e prendersi cura di sé: esercizi a 
 - Salute da 0 a 100: sale ogni giorno in cui ti alleni, di più se la sessione è dura, scende poco alla volta quando salti, si ferma se non stai bene. Contano anche corsa, bici e gli allenamenti fatti con altre app. Con traguardi e settimane di fila
 - Acqua: quanto bere ogni giorno in base a peso, sesso, allenamento, calorie bruciate, passi e caldo. Bicchieri distribuiti dal risveglio a due ore prima di dormire, con avviso al polso e tasto "Bevuto". Se non rispondi gli avvisi si diradano, non aumentano
 - L'orologio avvisa da solo, anche lontano dal telefono: tace se dormi o è in carica, e si adatta a quando ti svegli davvero. Sull'orologio un widget accanto al quadrante, con il tasto per segnare un bicchiere (quanti ml, si sceglie anche dal polso), e un dato per il quadrante; sul telefono widget e scorciatoia
+- Accanto al quadrante, una scheda per ogni cosa veloce: *Allenamento* (che cosa tocca oggi, la settimana e il tasto che comincia la sessione sul telefono), *Salute* (con i giorni di fila e i passi), *Pelle* (la routine del momento, da segnare con un tocco) e *Concentrazione* (chiude sul telefono le app che distraggono per 25, 50 o 90 minuti). Per aggiungerle: tieni premuto su una scheda, poi il più
+- Scheda *Respiro* accanto al quadrante: un tocco e comincia, per calmarti o per dormire
+- Scheda *Due minuti* accanto al quadrante: i tre movimenti pronti, anche senza telefono
 - Pelle: una routine di pochi passi, mattina e sera, costruita su poche domande. Viso, labbra, barba e capelli. Protezione solare solo nei mesi in cui serve, un trattamento alla volta introdotto piano, e uno stop se irrita o se c'è già una cura del medico
 - Per la pelle anche una guida: cosa cercare in etichetta, le abitudini con quanto sono solide le prove, i miti, i segnali da far vedere al medico. Avviso mattina e sera, anche al polso, con il tasto "Fatto"
 - Distrazioni: scegli tu quali app tenere d'occhio fra social, video, giochi, acquisti e qualunque altra. Quanto tempo se ne va, in quali, in che ore e perché. Un respiro prima di entrare, con "Lascia stare" sempre a portata e qualcosa da fare al suo posto, scelto fra quello che quel giorno manca (sessione, acqua, pelle, sonno). Un limite al giorno per tutte insieme: abbassarlo vale subito, alzarlo da domani
@@ -26,7 +29,8 @@ App Android personale per allenarsi in casa e prendersi cura di sé: esercizi a 
 - Intervalli: camminata a tratti lenti e svelti, con la voce e il polso che danno il cambio, e il 4×4 per chi ci arriva dopo settimane di camminate
 - Sonno: a che ora andare a letto per svegliarsi all'ora scelta, le notti lette da Connessione Salute o segnate a mano, quanto sono regolari gli orari e la sera in un elenco solo
 - Respiro guidato da 5, 10 o 15 minuti, sul telefono o al polso, che vibra quando inspirare e quando espirare
-- «Adesso»: in cima a Oggi una cosa sola, quella che ha senso fare in quel momento, con il motivo. Il resto sta sotto, in righe compatte
+- Oggi segue la giornata: le cose da fare in ordine di orario, con la spunta su quelle fatte, e Salute, acqua e distrazioni in riquadri piccoli
+- «Adesso»: in cima a Oggi una cosa sola, quella che ha senso fare in quel momento, con il motivo
 - Al massimo tre avvisi al giorno, oltre all'acqua e agli inviti che scegli tu: mai due vicini, e silenzio di notte e nei giorni di pausa
 - Quattro domande prima di cominciare: decidono da dove si parte, e tengono ferme le sessioni quando prima è meglio sentire un medico
 - Dopo qualche giorno saltato una domanda sola, «Che cosa è mancato?», e la risposta cambia davvero qualcosa. «Sono in pausa» ferma sessioni e avvisi senza far perdere niente
