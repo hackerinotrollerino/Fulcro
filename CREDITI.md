@@ -7,7 +7,7 @@ Materiali di terzi usati nelle dimostrazioni 3D, tutti con licenza [CC0](https:/
 | Proporzioni e scheletro da cui parte il robot | [MakeHuman](https://static.makehumancommunity.org/), tramite [MPFB](https://static.makehumancommunity.org/mpfb.html) |
 | Legno della sedia, `oak_veneer_01` | [Poly Haven](https://polyhaven.com/) |
 
-Nove movimenti seguono persone vere: gli angoli del corpo sono misurati sulla [CMU Graphics Lab Motion Capture Database](http://mocap.cs.cmu.edu/) (creata con il finanziamento NSF EIA-0196217) e su riprese di [Pexels](https://www.pexels.com/license/) e [Mixkit](https://mixkit.co/license/). Fulcro usa solo le misure, non le riprese.
+Sei movimenti seguono persone vere: gli angoli del corpo sono misurati sulla [CMU Graphics Lab Motion Capture Database](http://mocap.cs.cmu.edu/) (creata con il finanziamento NSF EIA-0196217) e su riprese di [Pexels](https://www.pexels.com/license/) e [Mixkit](https://mixkit.co/license/). Fulcro usa solo le misure, non le riprese.
 
 Altri sei, quelli con i pesi, seguono riprese pubbliche di [DVIDS](https://www.dvidshub.net/), l'archivio delle forze armate degli Stati Uniti, che non sostengono Fulcro in nessun modo.
 
